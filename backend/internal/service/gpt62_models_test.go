@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGPT62CompatibilityKeepsModelsAndIndependentReasoning(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol"} {
+func TestGPT62And63CompatibilityKeepsModelsAndIndependentReasoning(t *testing.T) {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"} {
 		t.Run(model, func(t *testing.T) {
 			for _, alias := range []string{model, "openai/" + model, strings.ToUpper(model), strings.ReplaceAll(model, "-", " ")} {
 				require.Equal(t, model, normalizeCodexModel(alias))
@@ -46,8 +46,8 @@ func TestGPT62CompatibilityKeepsModelsAndIndependentReasoning(t *testing.T) {
 	}
 }
 
-func TestGPT62TextCapabilitiesRequireExactSupportedModels(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol"} {
+func TestGPT62And63TextCapabilitiesRequireExactSupportedModels(t *testing.T) {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"} {
 		for _, alias := range []string{model, model + "-high", "openai/" + model + "-max"} {
 			caps, ok := (*PricingService)(nil).GetTextModelCapabilities(alias)
 			require.True(t, ok, alias)

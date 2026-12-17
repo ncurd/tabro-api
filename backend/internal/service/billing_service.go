@@ -302,7 +302,8 @@ func (s *BillingService) initFallbackPricing() {
 		CacheReadPricePerTokenPriority: 0.25e-6,
 		SupportsCacheBreakdown:         false,
 	}
-	// OpenAI GPT-6.2 Standard rates; Fast/Priority is twice Standard.
+	// GPT-6.2 and GPT-6.3 Astra share standard and Fast rates. Keep separate
+	// records because only GPT-6.2 supports the Ultrafast multiplier.
 	s.fallbackPrices["gpt-6.2-astra"] = &ModelPricing{
 		CacheCreation12hPricePerToken:         20e-6,
 		CacheCreation12hPricePerTokenPriority: 40e-6,
@@ -318,6 +319,7 @@ func (s *BillingService) initFallbackPricing() {
 		LongContextInputMultiplier:            openAIGPTLongContextInputMultiplier,
 		LongContextOutputMultiplier:           openAIGPTLongContextOutputMultiplier,
 	}
+	s.fallbackPrices["gpt-6.3-astra"] = cloneModelPricing(s.fallbackPrices["gpt-6.2-astra"])
 	s.fallbackPrices["gpt-6.2-sol"] = &ModelPricing{
 		CacheCreation12hPricePerToken:         5e-6,
 		CacheCreation12hPricePerTokenPriority: 10e-6,
@@ -564,14 +566,18 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	}
 
 	// OpenAI 仅匹配已知 GPT/Codex 族，避免未知 OpenAI 型号误计价。
-	if strings.Contains(modelLower, "gpt-6.2-astra") || strings.Contains(modelLower, "gpt-6.2-sol") || strings.Contains(modelLower, "gpt-6-astra") || strings.Contains(modelLower, "gpt-6.1-sol") || strings.Contains(modelLower, "gpt-6-sol") || strings.Contains(modelLower, "gpt-6-luna") || strings.Contains(modelLower, "gpt-5") || strings.Contains(modelLower, "codex") {
+	if strings.Contains(modelLower, "gpt-6") {
+		switch normalized := normalizeCodexModel(modelLower); normalized {
+		case "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna":
+			return s.fallbackPrices[normalized]
+		}
+	}
+	if strings.Contains(modelLower, "gpt-5") || strings.Contains(modelLower, "codex") {
 		if strings.TrimSpace(modelLower) == "gpt-5.1" {
 			return s.fallbackPrices["gpt-5.1"]
 		}
 		normalized := normalizeCodexModel(modelLower)
 		switch normalized {
-		case "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna":
-			return s.fallbackPrices[normalized]
 		case "gpt-5.6-luna":
 			return s.fallbackPrices["gpt-5.6-luna"]
 		case "gpt-5.6-terra":
@@ -959,11 +965,13 @@ func (s *BillingService) applyModelSpecificPricingPolicy(model string, pricing *
 	if pricing == nil || pricing.FlatTokenPrices {
 		return pricing
 	}
-	if !isOpenAIGPTLongContextModel(model) {
+	normalized := normalizeCodexModel(strings.TrimSpace(model))
+	if !isOpenAIGPTLongContextModel(normalized) {
 		return pricing
 	}
-	isGPT62 := isOpenAIGPT62Model(model)
-	if pricing.LongContextInputThreshold > 0 && pricing.LongContextInputMultiplier > 0 && pricing.LongContextOutputMultiplier > 0 && !isGPT62 {
+	isGPT62 := normalized == "gpt-6.2-astra" || normalized == "gpt-6.2-sol"
+	hasCacheTTL := isGPT62 || normalized == "gpt-6.3-astra"
+	if pricing.LongContextInputThreshold > 0 && pricing.LongContextInputMultiplier > 0 && pricing.LongContextOutputMultiplier > 0 && !hasCacheTTL {
 		return pricing
 	}
 	cloned := *pricing
@@ -979,18 +987,13 @@ func (s *BillingService) applyModelSpecificPricingPolicy(model string, pricing *
 	if isGPT62 && cloned.UltrafastMultiplier <= 0 {
 		cloned.UltrafastMultiplier = openAIGPT62UltrafastMultiplierAt(time.Now())
 	}
-	if isGPT62 && cloned.CacheCreation12hPricePerToken == 0 {
+	if hasCacheTTL && cloned.CacheCreation12hPricePerToken == 0 {
 		cloned.CacheCreation12hPricePerToken = 2 * cloned.CacheCreationPricePerToken
 	}
-	if isGPT62 && cloned.CacheCreation12hPricePerTokenPriority == 0 {
+	if hasCacheTTL && cloned.CacheCreation12hPricePerTokenPriority == 0 {
 		cloned.CacheCreation12hPricePerTokenPriority = 2 * cloned.CacheCreation12hPricePerToken
 	}
 	return &cloned
-}
-
-func isOpenAIGPT62Model(model string) bool {
-	normalized := normalizeCodexModel(strings.TrimSpace(strings.ToLower(model)))
-	return normalized == "gpt-6.2-astra" || normalized == "gpt-6.2-sol"
 }
 
 func openAIGPT62UltrafastMultiplierAt(now time.Time) float64 {
@@ -1012,9 +1015,13 @@ func (s *BillingService) shouldApplySessionLongContextPricing(tokens UsageTokens
 	return totalInputTokens > pricing.LongContextInputThreshold
 }
 
-func isOpenAIGPTLongContextModel(model string) bool {
-	normalized := normalizeCodexModel(strings.TrimSpace(strings.ToLower(model)))
-	return normalized == "gpt-6.2-astra" || normalized == "gpt-6.2-sol" || normalized == "gpt-6-astra" || normalized == "gpt-6.1-sol" || normalized == "gpt-6-sol" || normalized == "gpt-6-luna" || normalized == "gpt-5.4" || strings.HasPrefix(normalized, "gpt-5.6")
+func isOpenAIGPTLongContextModel(normalized string) bool {
+	switch normalized {
+	case "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.4":
+		return true
+	default:
+		return strings.HasPrefix(normalized, "gpt-5.6")
+	}
 }
 
 // CalculateCostWithConfig 使用配置中的默认倍率计算费用

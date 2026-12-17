@@ -220,6 +220,9 @@ func TestGetAvailableModels_MediaPlatformsDefaultsAndAliases(t *testing.T) {
 		t.Run(platform, func(t *testing.T) {
 			groupID := int64(93)
 			account := Account{ID: 1, Platform: platform, Type: AccountTypeAPIKey}
+			if platform == PlatformDashScope {
+				account.Credentials = map[string]any{"base_url": happyWanWorkspace}
+			}
 			repo := &modelsListAccountRepoStub{byGroup: map[int64][]Account{groupID: {account}}}
 			svc := &GatewayService{accountRepo: repo}
 			require.ElementsMatch(t, DefaultMediaModels(platform), svc.GetAvailableModels(context.Background(), &groupID, platform))

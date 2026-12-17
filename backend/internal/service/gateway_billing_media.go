@@ -12,6 +12,31 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// Admission and submission must agree on explicit defaults. HappyWan edits
+// require automatic duration even when the client omits the field.
+func (req *VideoGenerationRequest) applyCentralDefaults() {
+	if req.Duration == 0 {
+		req.Duration = 5
+		if IsHappyWanModel(req.Model) && req.ReferenceTaskType == "edit" {
+			req.Duration = -1
+		}
+	}
+	if req.Resolution == "" {
+		req.Resolution = "720P"
+	}
+}
+
+func automaticVideoDurationBound(model string) int {
+	switch {
+	case IsHappyWanModel(model):
+		return happyWanMaxDuration
+	case strings.HasPrefix(model, "doubao-seedance-2-0"):
+		return 15
+	default:
+		return 0
+	}
+}
+
 func mediaBillingQuoteRequest(path, operationID string, body []byte) (bc.QuoteRequest, bool, error) {
 	path = strings.TrimPrefix(path, "/v1")
 	q := bc.QuoteRequest{OperationID: operationID, ServiceTier: "default", RequestPayloadHash: HashUsageRequestPayload(append([]byte(path+"\x00"), body...))}
@@ -35,22 +60,21 @@ func mediaBillingQuoteRequest(path, operationID string, body []byte) (bc.QuoteRe
 		if json.Unmarshal(body, &req) != nil {
 			return q, true, bc.ErrConflict
 		}
+		req.applyCentralDefaults()
 		duration := req.Duration
-		if duration == 0 {
-			duration = 5
+		if IsHappyWanModel(model) {
+			if err := validateHappyWanDuration(duration); err != nil {
+				return q, true, NewBillingRequestError(BillingRequestInvalid, err.Error(), err)
+			}
 		}
-		if duration == -1 && strings.HasPrefix(model, "doubao-seedance-2-0") {
-			duration = 15
+		if duration == -1 {
+			duration = automaticVideoDurationBound(model)
 		}
 		if duration <= 0 || duration > 3600 {
 			return q, true, fmt.Errorf("video duration requires an enforced positive bound")
 		}
 		q.MaximumUsage["video_seconds"] = bc.Decimal(strconv.Itoa(duration))
-		if req.Resolution != "" {
-			q.ServiceTier = normalizeMediaBillingTier(req.Resolution)
-		} else {
-			q.ServiceTier = "720P"
-		}
+		q.ServiceTier = normalizeMediaBillingTier(req.Resolution)
 	case "/audio/transcriptions":
 		// Only the realtime Flash family is accepted by the service. Its documented
 		// provider limit is one file of at most five minutes; file-trans is separate.
@@ -101,18 +125,13 @@ func mediaBillingMeters(job *MediaGenerationJob) (map[string]bc.Decimal, error) 
 	body := job.UpstreamResponseJSON
 	switch job.Kind {
 	case MediaJobKindVideoGeneration:
-		paths := []string{"duration", "usage.duration"}
+		duration := gjson.GetBytes(body, "duration")
 		if job.Provider == MediaProviderDashScope {
-			paths = []string{"usage.output_video_duration", "usage.duration"}
+			duration = job.dashScopeOutputVideoDuration(body)
+		} else if !duration.Exists() {
+			duration = gjson.GetBytes(body, "usage.duration")
 		}
-		var value decimal.Decimal
-		var err error = ErrMediaUsageIncomplete
-		for _, path := range paths {
-			if v := gjson.GetBytes(body, path); v.Exists() {
-				value, err = exactPositiveMediaQuantity(v)
-				break
-			}
-		}
+		value, err := exactPositiveMediaQuantity(duration)
 		if err != nil && job.Provider == MediaProviderVolcengineArk {
 			frames, e1 := exactPositiveMediaQuantity(gjson.GetBytes(body, "frames"))
 			fps, e2 := exactPositiveMediaQuantity(gjson.GetBytes(body, "framespersecond"))

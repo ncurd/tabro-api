@@ -9,24 +9,6 @@ import (
 )
 
 var codexModelMap = map[string]string{
-	"gpt-6.2-astra":              "gpt-6.2-astra",
-	"gpt-6.2-astra-low":          "gpt-6.2-astra",
-	"gpt-6.2-astra-medium":       "gpt-6.2-astra",
-	"gpt-6.2-astra-high":         "gpt-6.2-astra",
-	"gpt-6.2-astra-xhigh":        "gpt-6.2-astra",
-	"gpt-6.2-astra-max":          "gpt-6.2-astra",
-	"gpt-6.2-sol":                "gpt-6.2-sol",
-	"gpt-6.2-sol-low":            "gpt-6.2-sol",
-	"gpt-6.2-sol-medium":         "gpt-6.2-sol",
-	"gpt-6.2-sol-high":           "gpt-6.2-sol",
-	"gpt-6.2-sol-xhigh":          "gpt-6.2-sol",
-	"gpt-6.2-sol-max":            "gpt-6.2-sol",
-	"gpt-6.1-sol":                "gpt-6.1-sol",
-	"gpt-6.1-sol-low":            "gpt-6.1-sol",
-	"gpt-6.1-sol-medium":         "gpt-6.1-sol",
-	"gpt-6.1-sol-high":           "gpt-6.1-sol",
-	"gpt-6.1-sol-xhigh":          "gpt-6.1-sol",
-	"gpt-6.1-sol-max":            "gpt-6.1-sol",
 	"gpt-6-sol":                  "gpt-6-sol",
 	"gpt-6-sol-none":             "gpt-6-sol",
 	"gpt-6-sol-low":              "gpt-6-sol",
@@ -299,6 +281,10 @@ func applyCodexOAuthTransform(reqBody map[string]any, isCodexCLI bool, isCompact
 	return result
 }
 
+func isGPT63ModelName(id string) bool {
+	return id == "gpt-6.3" || strings.HasPrefix(id, "gpt-6.3-")
+}
+
 func normalizeCodexModel(model string) string {
 	if model == "" {
 		return "gpt-5.1-codex"
@@ -310,38 +296,27 @@ func normalizeCodexModel(model string) string {
 		modelID = parts[len(parts)-1]
 	}
 
-	if mapped := getNormalizedCodexModel(modelID); mapped != "" {
-		return mapped
-	}
-
 	normalized := strings.ToLower(modelID)
-	for _, family := range []string{"gpt-6.2-astra", "gpt-6.2-sol"} {
-		spaced := strings.ReplaceAll(family, "-", " ")
-		if normalized == spaced {
+	// Keep unsupported suffixes intact so they cannot silently select another
+	// model or turn an unsupported reasoning level into a supported one.
+	if family := openai.RequiredReasoningFamily(normalized); family != "" {
+		id := strings.ReplaceAll(normalized, " ", "-")
+		switch strings.TrimPrefix(id, family) {
+		case "", "-low", "-medium", "-high", "-xhigh", "-max":
 			return family
-		}
-		for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
-			if normalized == spaced+" "+effort {
-				return family
-			}
-		}
-		// Unknown and unsupported suffixes must not silently select another model.
-		if strings.HasPrefix(normalized, family+"-") || strings.HasPrefix(normalized, spaced+" ") {
+		default:
 			return modelID
 		}
 	}
-	if normalized == "gpt 6.1 sol" {
-		return "gpt-6.1-sol"
-	}
-	for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
-		if normalized == "gpt 6.1 sol "+effort {
-			return "gpt-6.1-sol"
-		}
-	}
-	// Keep unsupported GPT-6.1 Sol aliases intact so they cannot silently
-	// fall back to a different model or turn an unsupported effort into one.
-	if strings.HasPrefix(normalized, "gpt-6.1-sol-") || strings.HasPrefix(normalized, "gpt 6.1 sol ") {
+
+	// A bare version or an unpublished variant must never silently run a
+	// different model through the generic Codex fallback.
+	if isGPT63ModelName(normalized) {
 		return modelID
+	}
+
+	if mapped := getNormalizedCodexModel(modelID); mapped != "" {
+		return mapped
 	}
 
 	if strings.Contains(normalized, "gpt-6-sol") || strings.Contains(normalized, "gpt 6 sol") {

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -73,11 +74,23 @@ func (a *Account) AvailableOpenAIModels() []openai.Model {
 	return models
 }
 
+var happyWanModels = []string{"happywan", "happywan-prime", "happywan-prime-us"}
+
+// IsHappyWanModel only recognizes documented IDs. Resolve provider aliases
+// before applying HappyWan-specific request constraints.
+func IsHappyWanModel(model string) bool {
+	return slices.Contains(happyWanModels, strings.ToLower(strings.TrimSpace(model)))
+}
+
 // DefaultMediaModels is a suggestion catalog; configured account mappings take precedence.
 func DefaultMediaModels(platform string) []string {
 	switch platform {
 	case PlatformDashScope:
-		return []string{"wan3.0-video", "wan3.0-video-prime", "happyhorse-1.0-r2v", "qwen3-asr-flash", "qwen3-tts-vc-2026-01-22", "paraformer-realtime-v2", "fun-asr-realtime", "qwen-audio-3.0-asr-flash-streaming", "qwen3-tts-flash-realtime"}
+		return slices.Concat(happyWanModels, []string{
+			"wan3.0-video", "wan3.0-video-prime", "happyhorse-1.0-r2v",
+			"qwen3-asr-flash", "qwen3-tts-vc-2026-01-22", "paraformer-realtime-v2",
+			"fun-asr-realtime", "qwen-audio-3.0-asr-flash-streaming", "qwen3-tts-flash-realtime",
+		})
 	case PlatformVolcengineArk:
 		return []string{"doubao-seedance-2-0-260128", "doubao-seedance-2-5-260628"}
 	case PlatformAzureSpeech:

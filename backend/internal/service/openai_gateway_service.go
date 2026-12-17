@@ -1892,7 +1892,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if reqEffort == "" {
 		reqEffort = gjson.GetBytes(body, "reasoning_effort").String()
 	}
-	if err := validateGPT61SolReasoning(reqModel, reqModel, reqEffort); err != nil {
+	if err := validateOpenAIModelOptions(reqModel, reqModel, reqEffort, body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
 		return nil, err
 	}
@@ -2052,7 +2052,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			reqEffort = effort
 		}
 	}
-	if err := validateGPT61SolReasoning(originalModel, upstreamModel, reqEffort); err != nil {
+	if err := validateOpenAIModelOptions(originalModel, upstreamModel, reqEffort, body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
 		return nil, err
 	}

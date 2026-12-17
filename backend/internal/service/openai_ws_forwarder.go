@@ -2589,7 +2589,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			upstreamModel = normalizeOpenAIModelForUpstream(account, account.GetMappedModel(originalModel))
 		}
 		effort := firstNonEmpty(gjson.GetBytes(normalized, "reasoning.effort").String(), gjson.GetBytes(normalized, "reasoning_effort").String())
-		if err := validateGPT61SolReasoning(originalModel, upstreamModel, effort); err != nil {
+		if err := validateOpenAIModelOptions(originalModel, upstreamModel, effort, normalized); err != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 		}
 		if account.Type == AccountTypeOAuth && effort == "" {

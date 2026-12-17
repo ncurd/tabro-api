@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/tidwall/gjson"
 )
 
 var ErrUnsupportedGPT61SolReasoning = errors.New("unsupported OpenAI model reasoning effort")
@@ -91,7 +93,7 @@ func splitOpenAICompatReasoningModel(model string) (normalizedModel string, reas
 
 	normalizedModel = normalizeCodexModel(modelID)
 	last := strings.NewReplacer("-", "", "_", "", " ", "").Replace(parts[len(parts)-1])
-	if openAIReasoningRequiredModelFamily(modelID) != "" && (last == "none" || last == "minimal") {
+	if openai.RequiredReasoningFamily(modelID) != "" && (last == "none" || last == "minimal") {
 		return trimmed, "", false
 	}
 	switch last {
@@ -127,7 +129,7 @@ func openAIReasoningEffortToClaudeOutputEffortForModel(effort, model string) str
 	case "low", "medium", "high", "max":
 		return effort
 	case "xhigh":
-		if supportsIndependentOpenAIReasoningEfforts(model) {
+		if openai.SupportsIndependentReasoningEfforts(model) {
 			return "xhigh"
 		}
 		return "max"
@@ -137,24 +139,25 @@ func openAIReasoningEffortToClaudeOutputEffortForModel(effort, model string) str
 	return ""
 }
 
-func supportsIndependentOpenAIReasoningEfforts(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	return strings.Contains(model, "gpt-6.2-astra") || strings.Contains(model, "gpt-6.2-sol") || strings.Contains(model, "gpt-6.1-sol") || strings.Contains(model, "gpt-6-astra") || strings.Contains(model, "gpt-6-sol") ||
-		strings.Contains(model, "gpt-6-luna") || strings.Contains(model, "gpt-5.6")
-}
-
-func openAIReasoningRequiredModelFamily(model string) string {
-	model = strings.ToLower(strings.TrimSpace(model))
-	if lastSlash := strings.LastIndex(model, "/"); lastSlash >= 0 {
-		model = model[lastSlash+1:]
+// Check incompatible GPT-6.3 options before forwarding or reserving credit.
+// A persistent Responses request must not acquire a fixed effort from an alias.
+func validateOpenAIModelOptions(requestedModel, targetModel, effort string, body []byte) error {
+	if err := validateGPT61SolReasoning(requestedModel, targetModel, effort); err != nil {
+		return err
 	}
-	model = strings.NewReplacer("_", "-", " ", "-").Replace(model)
-	for _, family := range []string{"gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"} {
-		if model == family || strings.HasPrefix(model, family+"-") {
-			return family
-		}
+	if openai.RequiredReasoningFamily(targetModel) != "gpt-6.3-astra" {
+		return nil
 	}
-	return ""
+	options := gjson.GetManyBytes(body, "service_tier", "reasoning.mode", "reasoning.experimental.persistent")
+	switch {
+	case strings.EqualFold(options[0].String(), "ultrafast"):
+		return errors.New("gpt-6.3-astra does not support the ultrafast service tier")
+	case strings.EqualFold(options[1].String(), "pro"):
+		return errors.New("gpt-6.3-astra does not support pro reasoning mode")
+	case options[2].IsObject() && (effort != "" || deriveCodexRequestReasoningEffortFromModel(requestedModel) != ""):
+		return errors.New("persistent reasoning cannot be combined with a fixed reasoning effort")
+	}
+	return nil
 }
 
 func validateGPT61SolReasoning(requestedModel, targetModel, effort string) error {
@@ -163,11 +166,11 @@ func validateGPT61SolReasoning(requestedModel, targetModel, effort string) error
 		modelID = modelID[lastSlash+1:]
 	}
 	modelID = strings.NewReplacer("_", "-", " ", "-").Replace(modelID)
-	family := openAIReasoningRequiredModelFamily(modelID)
+	family := openai.RequiredReasoningFamily(modelID)
 	if family != "" && (modelID == family+"-none" || modelID == family+"-minimal") {
 		return fmt.Errorf("%w: reasoning effort %q is not supported by %s", ErrUnsupportedGPT61SolReasoning, strings.TrimPrefix(modelID, family+"-"), family)
 	}
-	if family = openAIReasoningRequiredModelFamily(targetModel); family != "" {
+	if family = openai.RequiredReasoningFamily(targetModel); family != "" {
 		effort = strings.ToLower(strings.TrimSpace(effort))
 		if effort == "" {
 			effort = deriveCodexRequestReasoningEffortFromModel(requestedModel)

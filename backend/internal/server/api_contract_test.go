@@ -591,7 +591,7 @@ func TestAPIContracts(t *testing.T) {
 					"fallback_model_anthropic": "claude-sonnet-4-6",
 					"fallback_model_antigravity": "gemini-2.5-pro",
 					"fallback_model_gemini": "gemini-2.5-pro",
-						"fallback_model_openai": "gpt-4o",
+						"fallback_model_openai": "gpt-6-sol",
 						"enable_identity_patch": true,
 						"identity_patch_prompt": "",
 						"invitation_code_enabled": false,

@@ -3,7 +3,7 @@ title: 对外接口文档
 description: 面向 API 调用方的 Tabro 网关、媒体生成、用户、支付和管理接口概览。
 category: API Reference
 order: 1
-updatedAt: 2026-11-08
+updatedAt: 2026-12-17
 ---
 
 # 对外接口文档
@@ -84,12 +84,15 @@ curl https://<host>/v1/chat/completions \
 
 ### Responses 示例
 
+调用 [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) 时使用完整 ID `gpt-6.3-astra`。如果账号已配置白名单，先将它加入白名单。固定推理强度可选 `low`、`medium`、`high`、`xhigh` 或 `max`。模型的上下文窗口为 1,050,000 tokens，输入上限为 922,000，输出上限为 128,000。
+
 ```bash
 curl https://<host>/v1/responses \
   -H "Authorization: Bearer sk-your-api-key" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "gpt-5.1",
+    "model": "gpt-6.3-astra",
+    "reasoning": { "effort": "medium" },
     "input": "写一个简短的产品介绍"
   }'
 ```
@@ -280,7 +283,7 @@ streaming，采用 `run-task` → 二进制音频 → `finish-task` 协议。先
 
 ## 视频生成
 
-视频生成支持阿里云 Wan 3.0、HappyHorse，以及火山方舟 Seedance 2.0、2.5，均采用创建任务后轮询的异步流程。以下接口是 Tabro 的统一视频协议，不等同于 OpenAI `/v1/videos` 或供应商原生路径。
+视频生成支持阿里云 HappyWan、Wan 3.0、HappyHorse，以及火山方舟 Seedance 2.0、2.5。调用方通过 Tabro 的统一视频接口创建任务，再轮询获取结果。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -291,6 +294,7 @@ streaming，采用 `run-task` → 二进制音频 → `finish-task` 协议。先
 
 | 模型关键字 | 平台 | 账号平台 |
 | --- | --- | --- |
+| `happywan` 系列 | 阿里云百炼 | `dashscope` |
 | `happyhorse` | 阿里云 DashScope | `dashscope` |
 | `wan` | 阿里云百炼 | `dashscope` |
 | `seedance` | 火山方舟 Ark | `volcengine_ark` |
@@ -299,12 +303,67 @@ streaming，采用 `run-task` → 二进制音频 → `finish-task` 协议。先
 
 | 模型 | 请求 `model` |
 | --- | --- |
+| HappyWan 标准版 | `happywan` |
+| HappyWan 优速版 | `happywan-prime` |
+| HappyWan 优速版（美国） | `happywan-prime-us` |
 | Wan 3.0 标准版 | `wan3.0-video` |
 | Wan 3.0 高速版 | `wan3.0-video-prime` |
 | Seedance 2.0 | `doubao-seedance-2-0-260128` |
 | Seedance 2.5 | `doubao-seedance-2-5-260628` |
 
 若启用了 `security.url_allowlist.enabled`，还需把实际视频上游域名加入 `security.url_allowlist.upstream_hosts`，例如业务空间的 `*.maas.aliyuncs.com` 域名或 `ark.cn-beijing.volces.com`。媒体请求遵循项目已有的 HTTPS 和主机白名单配置。
+
+### HappyWan 视频生成
+
+管理员在 `dashscope` 分组添加 API Key 账号。将 `base_url` 设为业务空间根地址，例如 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`，不要附加 `/api/v1`。请使用同地域的模型和百炼 API Key。共享域名 `dashscope.aliyuncs.com` 无法调用 HappyWan。已有白名单的账号需加入所用型号，正常计费模式下还需为各型号配置视频价格。
+
+下面的请求生成一段 5 秒视频。客户端只需提供 Tabro 网关 Key，网关会把顶层字段转换为百炼的异步请求。
+
+```bash
+curl https://<host>/v1/videos/generations \
+  -H "Authorization: Bearer sk-your-api-key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "happywan",
+    "prompt": "镜头沿着茶园小径向前移动，晨雾渐散，远处露出山峰。",
+    "duration": 5,
+    "ratio": "16:9",
+    "resolution": "720P",
+    "generate_audio": true,
+    "return_last_frame": true
+  }'
+```
+
+保存返回的 `id`，用同一个网关 Key 调用 `GET /v1/videos/generations/{id}`。建议每 15 秒轮询一次。任务成功后读取 `url`，如请求了尾帧，可从 `last_frame_url` 取得 JPEG 图片。视频链接有效期为 24 小时，请及时保存。
+
+| 字段 | HappyWan 用法 |
+| --- | --- |
+| `prompt`、`media` | 至少传一项。提示词最多 25,000 个字符。素材按数组顺序传入，每项包含 `type` 和 `url` |
+| `reference_task_type` | 默认 `auto`，文生视频和首尾帧任务使用该模式。参考生成可用 `reference`，编辑用 `edit`，延长用 `extend` |
+| `duration` | 2 到 45 的整数秒，或 `-1` 让模型决定时长。非中心计费时默认智能时长。中心计费时默认 5 秒，编辑任务默认 `-1` |
+| `resolution` | 支持 `480P`、`720P`、`1080P`。非中心计费默认 `1080P`，中心计费默认 `720P`。仅 `happywan-prime` 支持 `4K` |
+| `ratio` | 默认 `adaptive`，也可选 `21:9`、`16:9`、`4:3`、`1:1`、`3:4` 或 `9:16`。4K 可选 `UHD`、`DCI`，首尾帧模式不支持 UHD 或 DCI 4K |
+| `dynamic_range`、`output_format` | 动态范围默认 `sdr`，4K 可选 `hdr`。格式默认 `mp4`，非 4K 可选 `mov` |
+| `generate_audio`、`watermark`、`return_last_frame` | 布尔值，分别控制声音、水印和尾帧，默认依次为 `true`、`false`、`false` |
+
+首帧 `first_frame` 和尾帧 `last_frame` 各限 1 张，可以单独或一起使用，不能与参考素材混用。参考素材最多可组合 50 张 `reference_image`、10 段 `reference_video`、10 段 `reference_audio`。视频和音频的累计时长各限 45 秒。视频需使用公网 HTTP(S) URL，图片和音频也可使用带 MIME 类型的 base64 data URL。网关不上传素材，不接收 `oss://` 地址。
+
+编辑和延长任务都需传入参考视频并使用 `adaptive` 比例。编辑要求智能时长，延长只接受视频素材。下例可直接作为创建请求的 JSON 请求体。
+
+```json
+{
+  "model": "happywan-prime",
+  "prompt": "把视频1中的背景改成雪山，保留原有运镜",
+  "media": [{ "type": "reference_video", "url": "https://example.com/source.mp4" }],
+  "reference_task_type": "edit",
+  "ratio": "adaptive",
+  "duration": -1,
+  "resolution": "1080P",
+  "output_format": "mov"
+}
+```
+
+中心计费使用智能时长时，请使用上表中的官方 ID，以便网关在账号映射前按 45 秒上限计算用量。按秒结算时 Tabro 只计实际输出时长 `usage.output_video_duration`，支持小数秒。阿里云的 `usage.duration` 还包含参考视频时长。配置 4K 分档单价时使用 `4K`，网关会将上游的 `SR=2160` 对应到该档。完整上游限制见[阿里云 HappyWan API 参考](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)。
 
 ### Wan 3.0 接入与支持范围
 
@@ -544,6 +603,8 @@ curl https://<host>/v1/videos/generations/vidjob_xxx \
 | `upstream_task_id` | string | 供应商任务 ID，供排障使用 |
 | `billing_status` | string | `not_due`、`pending`、`settled` 或 `unpriced`，见计费章节 |
 | `url` | string，可选 | 结果视频地址，成功且已获取结果时出现 |
+| `last_frame_url` | string，可选 | 上游返回的尾帧图片地址 |
+| `output_format`、`dynamic_range` | string，可选 | HappyWan 返回的视频格式和动态范围 |
 | `duration` | number，可选 | 可为小数秒；未完成或上游缺少实际用量时可能只是请求时长，不能直接用于计算账单 |
 | `resolution`、`ratio` | string，可选 | 任务或结果的分辨率和比例；成功后使用上游提供的数据 |
 | `error` | object，可选 | 任务失败信息，形如 `{ "code": "InvalidParameter", "message": "..." }` |
@@ -574,7 +635,7 @@ HTTP 层失败通常返回：
 | `503` | 无可用账号、媒体路由或计费服务暂不可用 |
 | 其他 `4xx` / `5xx` | 供应商错误或服务端错误；上游 HTTP 错误会包装为 `upstream_error`，其 `message` 可能包含供应商 JSON 文本 |
 
-Wan 中心计费请求使用 `duration=-1` 会在创建前被拒绝，具体错误状态取决于命中的计费校验路径。任务已创建后发生的生成失败，查询仍可返回 HTTP `200`，此时检查 `status: "failed"` 及任务内的 `error.code/message`，而不是只检查 HTTP 层 `error.type`。
+Wan 3.0 中心计费请求使用 `duration=-1` 会在创建前被拒绝。HappyWan 支持中心计费的智能时长。任务已创建后发生的生成失败，查询仍可返回 HTTP `200`，此时检查 `status: "failed"` 及任务内的 `error.code/message`。
 
 非中心计费创建请求可使用 `Idempotency-Key` 去重。在幂等记录有效期内，相同键重复完成请求当前返回 `409`，不会重放第一次的任务响应；记录过期后同键可能被视为新请求。调用方必须保存首次成功返回的 `vidjob_*`。查询接口可以反复调用，不会因此重复扣款。创建超时且未拿到 ID 时，应保留幂等键和请求日志核实是否已接单，避免用新键盲目重发付费任务。
 
@@ -582,21 +643,21 @@ Wan 中心计费请求使用 `duration=-1` 会在创建前被拒绝，具体错�
 
 `media[].url` 可以使用公网 URL；参考图可替换为 `data:image/png;base64,...`。网关校验格式后原样转发，不提供文件上传或自动 URL 转换。
 
-| 素材 | Wan 3.0 | Seedance / Ark |
+| 素材 | Wan 3.0 | HappyWan 和 Seedance / Ark |
 | --- | --- | --- |
 | 参考图、首尾帧 | 公网 URL / image data URL | 公网 URL / image data URL |
 | 参考音频 | 公网 URL | 公网 URL / audio data URL |
 | 参考视频 | 公网 URL | 公网 URL |
 
-不受上游支持的内联素材返回 400，调用方应先转换为公网 URL。Wan 图片上限 20 MiB，Ark 图片 30 MiB、音频 15 MiB；网关请求体上限仍适用。依据：[Wan 3.0 素材要求](https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-api-reference)、[Ark 视频生成 API](https://docs.byteplus.com/en/docs/ModelArk/1520757)。
+不受上游支持的内联素材返回 400，调用方应先转换为公网 URL。Wan 3.0 图片上限 20 MiB，HappyWan 和 Ark 图片上限 30 MiB、音频上限 15 MiB。网关请求体上限仍适用。参见 [Wan 3.0 素材要求](https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-api-reference)、[HappyWan 素材要求](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)和 [Ark 视频生成 API](https://docs.byteplus.com/en/docs/ModelArk/1520757)。
 
 ### 视频与 Qwen 音频计费
 
-在后台“渠道”中关联媒体分组，添加模型定价，将视频的计费模式选为“视频（按秒）”，填写每生成秒单价。可以设置默认单价，或分别添加 `480P`、`720P`、`1080P` 分辨率单价；也可配置“按次”定价，每个成功任务收取一次报价。填写 `0` 表示明确免费，留空表示没有配置；正常计费模式下，无匹配价格时会在调用上游前拒绝请求。`wan3.0-video` 和 `wan3.0-video-prime` 应分别配置价格，平台不自动套用阿里云官方费率。
+在后台“渠道”中关联媒体分组，为各型号分别添加定价。选择“视频（按秒）”后，可填写默认单价，或分别添加 `480P`、`720P`、`1080P` 的每秒单价。`happywan-prime` 还可设置 `4K` 单价。选择“按次”时，每个成功任务收取一次费用。填写 `0` 表示明确免费，留空表示没有配置。平台不自动套用阿里云官方费率。正常计费模式下，无匹配价格时网关会在调用上游前拒绝请求。
 
 按秒定价时，视频余额费用 = 实际计量秒数 × 对应分辨率每秒单价 × 有效分组倍率（用户专属倍率优先）；按次定价时，余额费用 = 每任务单价 × 有效分组倍率。订阅额度沿用现有账本规则，消耗未乘用户倍率的基础费用。支持小数秒，不使用客户端请求的 `duration` 估算费用。任务创建时保存定价和倍率，后续修改价格不会影响已创建任务。任务失败或取消不扣费；成功且满足所用计费模式的结算条件时，通过统一账本结算余额/订阅额度、API Key 配额及账号额度。重复查询和后台重试不会重复扣款。
 
-**Wan 的平台计量与供方计费须分开理解：**Tabro 优先读取上游 `usage.output_video_duration` 作为输出秒数；该字段缺失时回退 `usage.duration`。Wan 3.0 原生响应的 `usage.duration` 是输入参考视频与输出视频秒数之和，因此缺少输出用量字段的非标准上游响应可能改变这一回退口径。阿里云供方账单本身按输入视频与输出视频的合计秒数计费，并受型号、地域、币种及活动价格影响；它与 Tabro 管理员设置的客户价格不是同一份账单。参见[Wan 原生用量字段](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)和[阿里云供方计费规则](https://help.aliyun.com/zh/model-studio/model-pricing)。
+**视频用量与阿里云账单**  Tabro 按秒定价时读取 `usage.output_video_duration` 作为输出秒数。如果上游缺少该字段，HappyWan 等待用量补齐，Wan 3.0 回退到 `usage.duration`。后者可能包含参考视频时长。阿里云供方账单按输入与输出视频的合计秒数计费，实际价格还受型号、地域、币种和活动影响。参见 [Wan 原生用量字段](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)、[HappyWan 原生用量字段](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)和[阿里云供方计费规则](https://help.aliyun.com/zh/model-studio/model-pricing)。
 
 部署时需包含数据库迁移 `117_media_generation_billing.sql`，新增持久化账单快照和后台重试字段。后台会自动轮询并结算已保存上游任务 ID 的任务，客户端不查询也会处理。若上游已接单但本地持续无法保存任务 ID，服务只重试数据库写入，不重复提交付费请求；管理员可依据日志中的本地任务 ID 与上游任务 ID 恢复。按秒模式缺少实际时长或结算暂时失败时保留待结算状态并重试，不静默按零元处理。结果中的 `billing_status` 区分 `pending`、`settled`、`not_due`、`unpriced`；旧任务及简易模式没有价格快照时使用 `unpriced`。
 
@@ -624,10 +685,10 @@ Qwen 音频需要配置相应模型价格：
 | 接口 | 当前状态 |
 | --- | --- |
 | `/v1/images/variations` | 未实现；参考图生成使用 `/v1/images/edits` |
-| OpenAI 原生视频协议 | 不接入；Wan / Seedance 使用上文统一视频任务接口 |
+| OpenAI 原生视频协议 | Wan、HappyWan 和 Seedance 使用上文统一视频任务接口 |
 | 视频任务列表、取消、删除、网关代理下载 | 未实现；当前支持创建、查询和返回上游结果 URL |
 | Wan OSS 临时素材、EventBridge／网关完成回调 | 未接入；使用公网素材并轮询本地任务 ID |
-| Wan 智能时长、过期任务处理 | `duration=-1` 仅非中心计费可用；`unknown` 暂未自动转为后台轮询终态 |
+| 智能时长、过期任务处理 | Wan 3.0 仅非中心计费支持智能时长。HappyWan 两种计费模式均支持。`unknown` 暂未自动转为后台轮询终态 |
 | `/v1/files` | 不提供上传服务；由调用方准备 URL/base64 |
 | `/v1/audio/translations`、其他实时语音协议 | 未实现；持续转写使用本文 `audio/transcriptions/stream`，朗读使用支持型号的 `audio/speech` |
 | `/v1/embeddings`、`/v1/moderations` | 未实现；旧文档中的 Embeddings 可用声明已移除 |

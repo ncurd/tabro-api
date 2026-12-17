@@ -37,7 +37,9 @@ var (
 		Mode:                                "chat",
 		SupportsPromptCaching:               true,
 	}
+	// GPT-6.3 and GPT-6.2 Astra have the same base prices, Fast prices and token limits.
 	openAIGPT62AstraFallbackPricing = &LiteLLMModelPricing{
+		ContextWindow:                          1050000,
 		CacheCreationInputTokenCost12h:         20e-6,
 		CacheCreationInputTokenCost12hPriority: 40e-6,
 		MaxInputTokens:                         922000,
@@ -304,6 +306,7 @@ var (
 type LiteLLMModelPricing struct {
 	MaxInputTokens                         int     `json:"max_input_tokens"`
 	MaxOutputTokens                        int     `json:"max_output_tokens"`
+	ContextWindow                          int     `json:"context_window,omitempty"`
 	InputCostPerToken                      float64 `json:"input_cost_per_token"`
 	InputCostPerImageToken                 float64 `json:"input_cost_per_image_token"`
 	HasImageInputPricing                   bool    `json:"-"`
@@ -342,6 +345,7 @@ type PricingRemoteClient interface {
 type LiteLLMRawEntry struct {
 	MaxInputTokens                         int                         `json:"max_input_tokens"`
 	MaxOutputTokens                        int                         `json:"max_output_tokens"`
+	ContextWindow                          int                         `json:"context_window"`
 	InputCostPerToken                      *float64                    `json:"input_cost_per_token"`
 	InputCostPerImageToken                 *float64                    `json:"input_cost_per_image_token"`
 	InputCostPerTokenPriority              *float64                    `json:"input_cost_per_token_priority"`
@@ -681,6 +685,7 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		pricing := &LiteLLMModelPricing{
 			MaxInputTokens:        entry.MaxInputTokens,
 			MaxOutputTokens:       entry.MaxOutputTokens,
+			ContextWindow:         entry.ContextWindow,
 			LiteLLMProvider:       entry.LiteLLMProvider,
 			Mode:                  entry.Mode,
 			SupportsPromptCaching: entry.SupportsPromptCaching,
@@ -900,6 +905,9 @@ func (s *PricingService) mergeFallbackPricingData(pricingData map[string]*LiteLL
 			if current.MaxOutputTokens <= 0 {
 				current.MaxOutputTokens = pricing.MaxOutputTokens
 			}
+			if current.ContextWindow <= 0 {
+				current.ContextWindow = pricing.ContextWindow
+			}
 			continue
 		}
 		pricingData[model] = pricing
@@ -1048,6 +1056,13 @@ func (s *PricingService) GetModelPricing(modelName string) *LiteLLMModelPricing 
 			if strings.EqualFold(key, candidate) {
 				return pricing
 			}
+		}
+	}
+	// Keep an exact configured price, but never infer GPT-6.3 rates for
+	// unpublished variants or assign them the legacy default Codex price.
+	for _, candidate := range lookupCandidates {
+		if isGPT63ModelName(candidate) && normalizeCodexModel(candidate) != "gpt-6.3-astra" {
+			return nil
 		}
 	}
 	// Only published full GPT Image 2.6 IDs receive the official fallback.
@@ -1446,6 +1461,7 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		model   string
 		pricing *LiteLLMModelPricing
 	}{
+		{"gpt-6.3-astra", openAIGPT62AstraFallbackPricing},
 		{"gpt-6.2-astra", openAIGPT62AstraFallbackPricing},
 		{"gpt-6.2-sol", openAIGPT62SolFallbackPricing},
 		{"gpt-6-astra", openAIGPT6AstraFallbackPricing},

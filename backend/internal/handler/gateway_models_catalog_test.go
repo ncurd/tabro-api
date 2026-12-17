@@ -94,8 +94,8 @@ func TestGatewayModelsCatalog_OAuthPreservesOpenAIMetadata(t *testing.T) {
 		require.Equal(t, "model", model.Object)
 		require.Equal(t, "openai", model.OwnedBy)
 		switch model.ID {
-		case "gpt-image-2.6-sunburst", "gpt-image-2.6-flare":
-			// OpenAI has not published a creation timestamp for these models.
+		case "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare":
+			// Preserve the catalogue's unknown timestamp instead of inventing one.
 			require.Zero(t, model.Created)
 		default:
 			require.Positive(t, model.Created)
@@ -103,11 +103,29 @@ func TestGatewayModelsCatalog_OAuthPreservesOpenAIMetadata(t *testing.T) {
 	}
 	require.NotContains(t, byID, "gpt-5.4")
 	require.NotContains(t, byID, "gpt-5.4-mini")
-	for _, model := range openai.DefaultModels {
-		if model.ID == "gpt-6-sol" || model.ID == "gpt-6-luna" || model.ID == "gpt-5.6-luna" || model.ID == "gpt-image-2.5-sunburst" || model.ID == "gpt-image-2.6-sunburst" || model.ID == "gpt-image-2.6-flare" {
-			require.Equal(t, model, byID[model.ID])
-		}
+	for _, model := range openai.ModelsForAccount(true) {
+		require.Equal(t, model, byID[model.ID])
 	}
+}
+
+func TestGatewayModelCatalogGPT63AndHappyWan(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &gatewayModelsCatalogRepoStub{accounts: []service.Account{{ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey}}}
+	models := readGatewayModelTokenCatalog(t, gatewayModelsCatalogRouter(repo, service.PlatformOpenAI))
+	require.EqualValues(t, 922000, models["gpt-6.3-astra"]["max_input_tokens"])
+	require.EqualValues(t, 128000, models["gpt-6.3-astra"]["max_output_tokens"])
+	require.EqualValues(t, 1050000, models["gpt-6.3-astra"]["context_window"])
+	require.NotContains(t, models, "happywan")
+
+	repo.accounts = []service.Account{{ID: 2, Platform: service.PlatformDashScope, Type: service.AccountTypeAPIKey,
+		Credentials: map[string]any{"base_url": "https://workspace.cn-beijing.maas.aliyuncs.com"}}}
+	models = readGatewayModelTokenCatalog(t, gatewayModelsCatalogRouter(repo, service.PlatformDashScope))
+	for _, model := range []string{"happywan", "happywan-prime", "happywan-prime-us"} {
+		require.Contains(t, models, model)
+		require.NotContains(t, models[model], "max_input_tokens")
+		require.NotContains(t, models[model], "context_window")
+	}
+	require.NotContains(t, models, "gpt-6.3-astra")
 }
 
 func TestGatewayModelsCatalog_RetiredWhitelistRemainsEmptyAfterCacheHit(t *testing.T) {

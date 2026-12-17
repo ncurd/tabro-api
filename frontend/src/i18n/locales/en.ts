@@ -2167,7 +2167,7 @@ export default {
     // Accounts
     accounts: {
       media: {
-        wanBaseUrlHint: 'Wan 3.0 requires a workspace endpoint, e.g. https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com, with an API key from the same region. The default DashScope endpoint is for HappyHorse.',
+        wanBaseUrlHint: 'HappyWan and Wan 3.0 require a workspace endpoint such as https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com and an API key from the same region. The default DashScope endpoint works for HappyHorse.',
         region: 'Azure region',
         baseUrlHint: 'Use the provider endpoint for your region. Ark endpoints include /api/v3; DashScope uses the domain root.',
         apiKeyHint: 'Enter the API key issued by this provider (Azure Speech uses a subscription key).'

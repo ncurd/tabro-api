@@ -1984,7 +1984,8 @@ export default {
       "billingMode": {
         "token": "Token",
         "perRequest": "按次",
-        "image": "图片（按次）"
+        "image": "图片（按次）",
+        "video": "视频（按秒）"
       },
       "form": {
         "name": "名称",
@@ -2012,6 +2013,9 @@ export default {
         "addInterval": "添加区间",
         "requestTiers": "按次计费层级",
         "imageTiers": "图片计费层级（按次）",
+        "videoSecondPrice": "每生成一秒的单价",
+        "videoResolutionTiers": "分辨率单价",
+        "videoBillingHint": "按实际生成秒数和有效分组倍率结算，创建任务时锁定价格。填 0 表示免费，留空表示未配置。",
         "addTier": "添加层级",
         "noTiersYet": "暂无层级，点击添加配置按次计费价格",
         "noPricingRules": "暂无定价规则，点击\"添加\"创建",
@@ -2167,6 +2171,11 @@ export default {
       }
     },
     "accounts": {
+      "media": {
+        "wanBaseUrlHint": "HappyWan 和 Wan 3.0 需填写业务空间专属地址，例如 https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com，并使用同地域的 API Key。HappyHorse 可使用默认 DashScope 地址。",
+        "baseUrlHint": "填写账号所在区域的服务地址。DashScope 填写域名根地址，Ark 地址包含 /api/v3。",
+        "apiKeyHint": "填写服务商提供的 API Key。Azure Speech 使用订阅密钥。"
+      },
       "title": "账号管理",
       "description": "管理 AI 平台账号和 Cookie",
       "createAccount": "添加账号",

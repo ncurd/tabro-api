@@ -1923,7 +1923,8 @@ export default {
       "billingMode": {
         "token": "Token",
         "perRequest": "按次",
-        "image": "圖片（按次）"
+        "image": "圖片（按次）",
+        "video": "影片（按秒）"
       },
       "form": {
         "name": "名稱",
@@ -1951,6 +1952,9 @@ export default {
         "addInterval": "添加區間",
         "requestTiers": "按次計費層級",
         "imageTiers": "圖片計費層級（按次）",
+        "videoSecondPrice": "每生成一秒的單價",
+        "videoResolutionTiers": "解析度單價",
+        "videoBillingHint": "按實際生成秒數和有效群組倍率結算，建立任務時鎖定價格。填 0 表示免費，留空表示未設定。",
         "addTier": "添加層級",
         "noTiersYet": "暫無層級，點擊添加配置按次計費價格",
         "noPricingRules": "暫無定價規則，點擊\"添加\"創建",
@@ -2106,6 +2110,11 @@ export default {
       }
     },
     "accounts": {
+      "media": {
+        "wanBaseUrlHint": "HappyWan 和 Wan 3.0 需填寫業務空間專屬位址，例如 https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com，並使用同區域的 API Key。HappyHorse 可使用預設 DashScope 位址。",
+        "baseUrlHint": "填寫帳號所在區域的服務位址。DashScope 填寫網域根位址，Ark 位址包含 /api/v3。",
+        "apiKeyHint": "填寫服務商提供的 API Key。Azure Speech 使用訂閱金鑰。"
+      },
       "title": "賬號管理",
       "description": "管理 AI 平臺賬號和 Cookie",
       "createAccount": "添加賬號",

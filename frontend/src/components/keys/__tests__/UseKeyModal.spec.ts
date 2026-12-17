@@ -36,7 +36,7 @@ describe('UseKeyModal', () => {
     await opencode.trigger('click')
     expect(wrapper.findAll('pre code')).toHaveLength(3)
   })
-  it('renders GPT-6.1 Sol and GPT-6 Astra/Sol/Luna with the expected limits and variants in OpenCode config', async () => {
+  it('renders GPT-6 models with the expected limits and variants in OpenCode config', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {
         show: true,
@@ -69,7 +69,13 @@ describe('UseKeyModal', () => {
     const codeBlock = wrapper.find('pre code')
     expect(codeBlock.exists()).toBe(true)
     const config = JSON.parse(codeBlock.text())
-    for (const [model, name] of [['gpt-6.2-astra', 'GPT-6.2 Astra'], ['gpt-6.2-sol', 'GPT-6.2 Sol']]) {
+    for (const [model, name] of [
+      ['gpt-6.3-astra', 'GPT-6.3 Astra'],
+      ['gpt-6.2-astra', 'GPT-6.2 Astra'],
+      ['gpt-6.2-sol', 'GPT-6.2 Sol'],
+      ['gpt-6.1-sol', 'GPT-6.1 Sol'],
+      ['gpt-6-astra', 'GPT-6 Astra']
+    ]) {
       expect(config.provider.openai.models[model]).toEqual({
         name,
         limit: { context: 1050000, output: 128000 },
@@ -77,40 +83,6 @@ describe('UseKeyModal', () => {
         variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
       })
     }
-    expect(config.provider.openai.models['gpt-6.1-sol']).toEqual({
-      name: 'GPT-6.1 Sol',
-      limit: {
-        context: 1050000,
-        output: 128000
-      },
-      options: {
-        store: false
-      },
-      variants: {
-        low: {},
-        medium: {},
-        high: {},
-        xhigh: {},
-        max: {}
-      }
-    })
-    expect(config.provider.openai.models['gpt-6-astra']).toEqual({
-      name: 'GPT-6 Astra',
-      limit: {
-        context: 1050000,
-        output: 128000
-      },
-      options: {
-        store: false
-      },
-      variants: {
-        low: {},
-        medium: {},
-        high: {},
-        xhigh: {},
-        max: {}
-      }
-    })
     for (const model of ['gpt-6-sol', 'gpt-6-luna', 'gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
       expect(config.provider.openai.models[model].limit).toEqual({ context: 1050000, output: 128000 })
       expect(config.provider.openai.models[model].options).toEqual({ store: false })

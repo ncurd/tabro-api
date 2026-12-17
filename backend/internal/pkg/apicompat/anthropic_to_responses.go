@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
 // AnthropicToResponses converts an Anthropic Messages request directly into
@@ -42,17 +44,18 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 		out.Tools = convertAnthropicToolsToResponses(req.Tools)
 	}
 
-	// Determine reasoning effort: only output_config.effort controls the
-	// level; thinking.type is ignored. GPT-6.1 Sol and GPT-6.2 default to medium; other
-	// models retain the compatibility default of high.
+	// Only output_config.effort controls the level. Models that require
+	// reasoning default to medium, while older clients retain high.
 	effort := "high"
-	if requiresOpenAIReasoning(req.Model) {
+	model := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(req.Model)), "openai/")
+	requiresReasoning := model != "" && openai.RequiredReasoningFamily(model) == model
+	if requiresReasoning {
 		effort = "medium"
 	}
 	if req.OutputConfig != nil && req.OutputConfig.Effort != "" {
 		effort = req.OutputConfig.Effort
 	}
-	if requiresOpenAIReasoning(req.Model) && (strings.EqualFold(effort, "none") || strings.EqualFold(effort, "minimal")) {
+	if requiresReasoning && (strings.EqualFold(effort, "none") || strings.EqualFold(effort, "minimal")) {
 		return nil, fmt.Errorf("reasoning effort %q is not supported by %s", effort, req.Model)
 	}
 	out.Reasoning = &ResponsesReasoning{
@@ -396,25 +399,13 @@ func mapAnthropicEffortToResponses(effort string) string {
 }
 
 func mapAnthropicEffortToResponsesForModel(effort, model string) string {
-	if supportsIndependentOpenAIXHighAndMax(model) && (effort == "xhigh" || effort == "max") {
+	if openai.SupportsIndependentReasoningEfforts(model) && (effort == "xhigh" || effort == "max") {
 		return effort
 	}
 	if effort == "max" {
 		return "xhigh"
 	}
 	return effort // low→low, medium→medium, high→high, unknown→passthrough
-}
-
-func supportsIndependentOpenAIXHighAndMax(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	return strings.Contains(model, "gpt-6.2-astra") || strings.Contains(model, "gpt-6.2-sol") || strings.Contains(model, "gpt-6.1-sol") || strings.Contains(model, "gpt-6-astra") || strings.Contains(model, "gpt-6-sol") ||
-		strings.Contains(model, "gpt-6-luna") || strings.Contains(model, "gpt-5.6")
-}
-
-func requiresOpenAIReasoning(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	model = strings.TrimPrefix(model, "openai/")
-	return model == "gpt-6.1-sol" || model == "gpt-6.2-astra" || model == "gpt-6.2-sol"
 }
 
 // convertAnthropicToolsToResponses maps Anthropic tool definitions to

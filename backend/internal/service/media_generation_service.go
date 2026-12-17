@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	bc "github.com/Wei-Shaw/sub2api/internal/billingcenter"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyun"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 	"github.com/tidwall/gjson"
 )
@@ -255,11 +257,8 @@ func (s *MediaGenerationService) CreateVideoJob(ctx context.Context, meta MediaR
 	if account == nil {
 		return nil, fmt.Errorf("video generation account is required")
 	}
-	if bc.IsCentral(ctx) && req.Duration == 0 {
-		req.Duration = 5
-	}
-	if bc.IsCentral(ctx) && req.Resolution == "" {
-		req.Resolution = "720P"
+	if bc.IsCentral(ctx) {
+		req.applyCentralDefaults()
 	}
 	if err := req.Validate(); err != nil {
 		return nil, err
@@ -281,14 +280,35 @@ func (s *MediaGenerationService) CreateVideoJob(ctx context.Context, meta MediaR
 	if mappingErr != nil {
 		return nil, mappingErr
 	}
-	if !bc.IsCentral(ctx) && req.Resolution == "" && account.Platform == PlatformDashScope &&
-		(meta.upstreamModel == "wan3.0-video" || meta.upstreamModel == "wan3.0-video-prime") {
-		// Freeze the same tier Wan 3.0 would choose when resolution is omitted.
-		// Central billing already sets its reserved 720P tier above.
-		req.Resolution = "1080P"
+	happyWan := IsHappyWanModel(meta.upstreamModel)
+	if happyWan && account.Platform != PlatformDashScope {
+		return nil, &InvalidMediaRequestError{Message: "HappyWan requires a DashScope account"}
 	}
-	if bc.IsCentral(ctx) && req.Duration == -1 && !strings.HasPrefix(meta.upstreamModel, "doubao-seedance-2-0") {
-		return nil, &InvalidMediaRequestError{Message: "mapped video model has no verified automatic duration bound"}
+	if bc.IsCentral(ctx) && req.Duration == -1 {
+		// Mapping must never increase the automatic duration beyond the quote.
+		bound := automaticVideoDurationBound(meta.upstreamModel)
+		if bound == 0 || bound > automaticVideoDurationBound(req.Model) {
+			return nil, &InvalidMediaRequestError{Message: "mapped video model has no verified automatic duration bound within the reservation"}
+		}
+	}
+	var dashScopeBody []byte
+	if account.Platform == PlatformDashScope {
+		if happyWan {
+			meta.upstreamModel = strings.ToLower(strings.TrimSpace(meta.upstreamModel))
+			req.Resolution = normalizeDashScopeResolution(req.Resolution)
+		}
+		if req.Resolution == "" && (happyWan || meta.upstreamModel == "wan3.0-video" || meta.upstreamModel == "wan3.0-video-prime") {
+			// Freeze the provider default unless central billing set its tier above.
+			req.Resolution = "1080P"
+		}
+		// Check mapped provider options before freezing prices or persisting a job.
+		upstreamReq := req
+		upstreamReq.Model = meta.upstreamModel
+		var err error
+		dashScopeBody, err = buildDashScopeVideoRequest(upstreamReq)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if s.cfg == nil || s.cfg.RunMode != config.RunModeSimple {
 		snapshot, err := s.mediaBilling.Prepare(ctx, meta, account, req.Model, meta.upstreamModel, MediaJobKindVideoGeneration, req.Resolution)
@@ -306,7 +326,7 @@ func (s *MediaGenerationService) CreateVideoJob(ctx context.Context, meta MediaR
 	var result *MediaGenerationJob
 	var err error
 	if account.Platform == PlatformDashScope {
-		result, err = s.createDashScopeVideoJob(ctx, meta, account, req)
+		result, err = s.createDashScopeVideoJob(ctx, meta, account, req, dashScopeBody)
 	} else {
 		result, err = s.createArkVideoJob(ctx, meta, account, req)
 	}
@@ -369,13 +389,7 @@ func (s *MediaGenerationService) RefreshVideoJob(ctx context.Context, job *Media
 	}
 }
 
-func (s *MediaGenerationService) createDashScopeVideoJob(ctx context.Context, meta MediaRequestMeta, account *Account, req VideoGenerationRequest) (*MediaGenerationJob, error) {
-	requestedModel := req.Model
-	req.Model = firstNonEmpty(meta.upstreamModel, account.GetMappedModel(req.Model))
-	body, err := buildDashScopeVideoRequest(req)
-	if err != nil {
-		return nil, err
-	}
+func (s *MediaGenerationService) createDashScopeVideoJob(ctx context.Context, meta MediaRequestMeta, account *Account, req VideoGenerationRequest, body []byte) (*MediaGenerationJob, error) {
 	upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, dashScopeBaseURL(account)+"/api/v1/services/aigc/video-generation/video-synthesis", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -392,7 +406,6 @@ func (s *MediaGenerationService) createDashScopeVideoJob(ctx context.Context, me
 		return nil, &UpstreamFailoverError{StatusCode: status, ResponseBody: respBody, ResponseHeaders: headers}
 	}
 	job := meta.preparedJob
-	job.Model = requestedModel
 	job.UpstreamTaskID = gjson.GetBytes(respBody, "output.task_id").String()
 	job.UpstreamStatus = gjson.GetBytes(respBody, "output.task_status").String()
 	job.UpstreamRequestID = gjson.GetBytes(respBody, "request_id").String()
@@ -426,21 +439,15 @@ func (s *MediaGenerationService) refreshDashScopeVideoJob(ctx context.Context, j
 	}
 	mediaStatus := mapDashScopeStatus(upstreamStatus)
 	completedAt := completedAtForStatus(mediaStatus)
-	resolution := gjson.GetBytes(body, "usage.resolution").String()
-	if resolution == "" {
-		if sr := gjson.GetBytes(body, "usage.SR").String(); sr != "" {
-			resolution = strings.TrimSuffix(strings.ToUpper(sr), "P") + "P"
-		}
-	}
 	updated, err := s.jobRepo.UpdateFromUpstream(ctx, job.PublicID, MediaGenerationJobUpdate{
 		Status:               mediaStatus,
 		UpstreamStatus:       upstreamStatus,
 		UpstreamRequestID:    gjson.GetBytes(body, "request_id").String(),
 		UpstreamResponseJSON: body,
 		ResultURL:            gjson.GetBytes(body, "output.video_url").String(),
-		ResultContentType:    "video/mp4",
-		VideoDurationSeconds: dashScopeVideoDuration(body),
-		VideoResolution:      resolution,
+		ResultContentType:    videoContentType(gjson.GetBytes(body, "output.output_format").String()),
+		VideoDurationSeconds: int(job.dashScopeOutputVideoDuration(body).Int()),
+		VideoResolution:      dashScopeVideoResolution(body),
 		VideoRatio:           gjson.GetBytes(body, "usage.ratio").String(),
 		VideoCount:           int(gjson.GetBytes(body, "usage.video_count").Int()),
 		ErrorCode:            gjson.GetBytes(body, "output.code").String(),
@@ -525,7 +532,7 @@ func (s *MediaGenerationService) refreshArkVideoJob(ctx context.Context, job *Me
 		UpstreamRequestID:    firstNonEmpty(headers.Get("x-request-id"), gjson.GetBytes(body, "request_id").String()),
 		UpstreamResponseJSON: body,
 		ResultURL:            firstNonEmpty(gjson.GetBytes(body, "content.video_url").String(), gjson.GetBytes(body, "video_url").String()),
-		ResultContentType:    arkVideoContentType(body),
+		ResultContentType:    videoContentType(gjson.GetBytes(body, "output_format").String()),
 		VideoDurationSeconds: videoDurationFromResponse(body),
 		VideoResolution:      firstNonEmpty(gjson.GetBytes(body, "resolution").String(), gjson.GetBytes(body, "usage.resolution").String()),
 		VideoRatio:           gjson.GetBytes(body, "ratio").String(),
@@ -578,6 +585,9 @@ func (s *MediaGenerationService) recordMediaUsage(ctx context.Context, job *Medi
 		billingMode = string(BillingModeAudio)
 	}
 	durationMs := job.VideoDurationSeconds * 1000
+	if seconds, ok := job.GeneratedVideoDurationSeconds(); ok {
+		durationMs = int(math.Ceil(seconds * 1000))
+	}
 	mediaType := firstNonEmpty(job.VideoResolution, job.AudioFormat)
 	_, err := s.usageRepo.Create(ctx, &UsageLog{
 		UserID:         job.UserID,
@@ -709,6 +719,25 @@ func dashScopeBaseURL(account *Account) string {
 	return "https://dashscope.aliyuncs.com"
 }
 
+// HappyWan is unavailable on the shared DashScope hosts. Keep support for
+// administrator-configured proxies subject to the usual upstream URL policy.
+func supportsHappyWanEndpoint(account *Account) bool {
+	raw := dashScopeBaseURL(account)
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	if !aliyun.IsCompatibleBaseURL(raw) {
+		return true
+	}
+	prefix, ok := strings.CutSuffix(strings.ToLower(u.Hostname()), ".maas.aliyuncs.com")
+	if !ok || u.Scheme != "https" || u.Path != "" {
+		return false
+	}
+	workspace, region, ok := strings.Cut(prefix, ".")
+	return ok && workspace != "" && region != "" && !strings.Contains(region, ".")
+}
+
 func arkBaseURL(account *Account) string {
 	if baseURL := strings.TrimSpace(account.GetCredential("base_url")); baseURL != "" {
 		return strings.TrimRight(baseURL, "/")
@@ -814,18 +843,40 @@ func videoDurationFromResponse(body []byte) int {
 	return 0
 }
 
-func arkVideoContentType(body []byte) string {
-	if strings.EqualFold(gjson.GetBytes(body, "output_format").String(), "mov") {
+func videoContentType(format string) string {
+	if strings.EqualFold(format, "mov") {
 		return "video/quicktime"
 	}
 	return "video/mp4"
 }
 
-func dashScopeVideoDuration(body []byte) int {
-	if duration := gjson.GetBytes(body, "usage.output_video_duration"); duration.Exists() {
-		return int(duration.Int())
+func dashScopeVideoResolution(body []byte) string {
+	resolution := normalizeMediaBillingTier(gjson.GetBytes(body, "usage.resolution").String())
+	if resolution == "" {
+		resolution = normalizeMediaBillingTier(gjson.GetBytes(body, "usage.SR").String())
+		if resolution != "" && resolution != "4K" {
+			resolution = strings.TrimSuffix(resolution, "P") + "P"
+		}
 	}
-	return int(gjson.GetBytes(body, "usage.duration").Int())
+	// HappyWan reports SR=2160 for the same tier submitted and priced as 4K.
+	if resolution == "2160" || resolution == "2160P" {
+		return "4K"
+	}
+	return resolution
+}
+
+func (job *MediaGenerationJob) dashScopeOutputVideoDuration(body []byte) gjson.Result {
+	duration := gjson.GetBytes(body, "usage.output_video_duration")
+	if duration.Exists() {
+		return duration
+	}
+	// HappyWan totals include reference footage. Never bill that total as
+	// generated seconds when the output measurement has not arrived yet.
+	model := firstNonEmpty(gjson.GetBytes(job.BillingSnapshotJSON, "upstream_model").String(), gjson.GetBytes(body, "model").String(), job.Model)
+	if IsHappyWanModel(model) {
+		return duration
+	}
+	return gjson.GetBytes(body, "usage.duration")
 }
 
 func mediaInitialPollAt(kind string, now time.Time) *time.Time {

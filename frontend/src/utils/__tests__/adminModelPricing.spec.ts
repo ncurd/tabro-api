@@ -118,7 +118,7 @@ describe('administrator model price form', () => {
   })
 
   it('opens known unpriced video models in video mode without overriding an existing billing mode', () => {
-    for (const name of ['wan3.0-video', 'wan3.0-video-prime', 'happyhorse-1.0-r2v', 'doubao-seedance-2-0-260128', 'doubao-seedance-2-5-260628']) {
+    for (const name of ['happywan', 'happywan-prime', 'happywan-prime-us', 'wan3.0-video', 'wan3.0-video-prime', 'happyhorse-1.0-r2v', 'doubao-seedance-2-0-260128', 'doubao-seedance-2-5-260628']) {
       const form = createModelPriceForm({ ...model, model: name, default_pricing: null })
       expect(form.billing_mode).toBe('video')
       expect(form.price_unit).toBe('second')
@@ -128,6 +128,24 @@ describe('administrator model price form', () => {
     expect(createModelPriceForm({ ...model, model: 'wan3.0-video', pricing: {
       billing_mode: 'per_request', price_unit: 'request', unit_price: 0.5
     } }).billing_mode).toBe('per_request')
+  })
+
+  it('offers a 4K tier for HappyWan Prime and custom DashScope aliases without inferring prices', () => {
+    const formFor = (id: string) => createModelPriceForm({ ...model, model: id, platforms: ['dashscope'], default_pricing: null })
+    for (const id of ['happywan', 'happywan-prime-us', 'wan3.0-video-prime']) {
+      expect(formFor(id).resolution_prices.map(tier => tier.resolution)).toEqual(['480P', '720P', '1080P'])
+    }
+    for (const id of ['happywan-prime', 'my-video-alias']) {
+      const form = formFor(id)
+      form.billing_mode = 'video'
+      form.price_unit = 'second'
+      expect(form.resolution_prices.map(tier => tier.resolution)).toEqual(['480P', '720P', '1080P', '4K'])
+      form.resolution_prices[3].unit_price = '0.6'
+      expect(buildModelPrice(form)).toEqual({ price: {
+        billing_mode: 'video', price_unit: 'second', resolution_prices: [{ resolution: '4K', unit_price: 0.6 }]
+      } })
+    }
+    expect(formFor('happywan-custom').billing_mode).toBe('token')
   })
 
   it('keeps legacy video default prices and optionally combines them with resolution overrides', () => {

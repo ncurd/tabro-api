@@ -9,9 +9,9 @@ const tier = (label: string, price: number | string | null): IntervalFormEntry =
 
 describe('video pricing form', () => {
   it('accepts independent resolution tiers and preserves per-second units', () => {
-    const tiers = [tier('720P', '0.12'), tier('1080P', '0.24')]
+    const tiers = [tier('720P', '0.12'), tier('1080P', '0.24'), tier('4K', '0.48')]
     expect(validateIntervals(tiers, 'video')).toBeNull()
-    expect(formIntervalsToAPI(tiers).map(item => item.per_request_price)).toEqual([0.12, 0.24])
+    expect(formIntervalsToAPI(tiers).map(item => item.per_request_price)).toEqual([0.12, 0.24, 0.48])
   })
   it('distinguishes an explicit free tier from a missing price', () => {
     expect(validateIntervals([tier('720P', 0)], 'video')).toBeNull()

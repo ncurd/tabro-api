@@ -78,7 +78,7 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	if account.Type == AccountTypeOAuth && chatReq.ReasoningEffort == "" {
 		chatReq.ReasoningEffort = effort
 	}
-	if err := validateGPT61SolReasoning(originalModel, upstreamModel, effort); err != nil {
+	if err := validateOpenAIModelOptions(originalModel, upstreamModel, effort, body); err != nil {
 		writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}

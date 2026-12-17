@@ -300,3 +300,17 @@ func TestMediaJobResponsePreservesFractionalGeneratedSeconds(t *testing.T) {
 	response := mediaJobResponse(&service.MediaGenerationJob{Kind: service.MediaJobKindVideoGeneration, Provider: service.MediaProviderDashScope, VideoDurationSeconds: 5, UpstreamResponseJSON: []byte(`{"usage":{"output_video_duration":5.5}}`)})
 	require.Equal(t, 5.5, response["duration"])
 }
+
+func TestHappyWanPlatformAndResultFields(t *testing.T) {
+	for _, model := range []string{"happywan", "happywan-prime", "happywan-prime-us"} {
+		require.Equal(t, service.PlatformDashScope, expectedVideoPlatform(model))
+	}
+	resp := mediaJobResponse(&service.MediaGenerationJob{
+		Kind: service.MediaJobKindVideoGeneration, Provider: service.MediaProviderDashScope, Model: "happywan-prime",
+		Status: service.MediaJobStatusSucceeded, UpstreamResponseJSON: []byte(`{"output":{"output_format":"mov","last_frame_url":"https://example.com/last.jpg"},"usage":{"dynamic_range":"sdr","output_video_duration":4.875}}`),
+	})
+	require.Equal(t, "mov", resp["output_format"])
+	require.Equal(t, "https://example.com/last.jpg", resp["last_frame_url"])
+	require.Equal(t, "sdr", resp["dynamic_range"])
+	require.Equal(t, 4.875, resp["duration"])
+}

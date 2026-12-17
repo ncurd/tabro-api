@@ -17,6 +17,11 @@ func gatewayAccountModelIDs(account *Account) []string {
 	if DefaultMediaModels(account.Platform) != nil {
 		ids := make([]string, 0)
 		for _, model := range account.AvailableMediaModels() {
+			// Admin suggestions include HappyWan before a workspace is set.
+			// The public catalogue must match the account scheduler.
+			if account.Platform == PlatformDashScope && !account.IsModelSupported(model.ID) {
+				continue
+			}
 			ids = append(ids, model.ID)
 		}
 		return ids
@@ -97,6 +102,16 @@ func gatewayEligibleGroupAccounts(group *Group, accounts []Account) []Account {
 // shared alias is priced from the same provider pool used by Responses calls.
 func gatewayModelPlatform(ctx context.Context, group *Group, accounts []Account, model string, channels *ChannelService) (string, error) {
 	request := GatewayGroupRequest{Path: "/v1/responses", Model: model}
+	if IsHappyWanModel(model) {
+		request.Path = "/v1/videos/generations"
+	} else {
+		for i := range accounts {
+			if accounts[i].Platform == PlatformDashScope && IsHappyWanModel(accounts[i].GetMappedModel(model)) {
+				request.Path = "/v1/videos/generations"
+				break
+			}
+		}
+	}
 	candidate := GatewayRoutingCandidate{Group: group, Accounts: accounts}
 	for _, requireExplicit := range []bool{true, false} {
 		if requireExplicit && gatewayNaturalModelPlatform(model) != "" {

@@ -292,7 +292,7 @@ func gatewayPreferredPlatforms(request GatewayGroupRequest) []string {
 	}
 	if strings.Contains(path, "/videos/") {
 		model := strings.ToLower(request.Model)
-		if strings.HasPrefix(model, "wan") || strings.Contains(model, "happyhorse") {
+		if IsHappyWanModel(model) || strings.HasPrefix(model, "wan") || strings.Contains(model, "happyhorse") {
 			return []string{PlatformDashScope}
 		}
 		if strings.Contains(model, "seedance") {

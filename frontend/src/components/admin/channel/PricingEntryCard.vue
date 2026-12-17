@@ -240,6 +240,7 @@ import type { PricingFormEntry, IntervalFormEntry } from './types'
 import { perTokenToMTok, getPlatformTagClass } from './types'
 import type { BillingMode } from '@/api/admin/channels'
 import channelsAPI from '@/api/admin/channels'
+import { videoResolutionsForModels } from '@/utils/adminModelPricing'
 
 const { t } = useI18n()
 
@@ -286,7 +287,9 @@ function addInterval() {
 
 function addImageTier() {
   const intervals = [...(props.entry.intervals || [])]
-  const labels = props.entry.billing_mode === 'video' ? ['480P', '720P', '1080P'] : props.entry.billing_mode === 'audio' ? [] : ['1K', '2K', '4K', 'HD']
+  const labels = props.entry.billing_mode === 'video'
+    ? videoResolutionsForModels(props.entry.models, props.platform === 'dashscope')
+    : props.entry.billing_mode === 'audio' ? [] : ['1K', '2K', '4K', 'HD']
   intervals.push({
     min_tokens: 0, max_tokens: null, tier_label: labels[intervals.length] || '',
     input_price: null, output_price: null, cache_write_price: null,

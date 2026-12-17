@@ -16,6 +16,16 @@ export interface ModelPriceForm {
 
 export const durationPriceFields = ['input_audio_price_per_second', 'output_audio_price_per_second', 'output_video_price_per_second'] as const
 export const videoResolutions = ['480P', '720P', '1080P'] as const
+const knownVideoModel = /^(?:wan3\.0-video(?:-prime)?$|happywan(?:-prime(?:-us)?)?$|happyhorse-|doubao-seedance-)/i
+
+export function videoResolutionsForModels(models: string[], isDashScope: boolean): readonly string[] {
+  // DashScope aliases can target HappyWan Prime without exposing its upstream ID.
+  const include4K = models.some(model => {
+    const id = model.trim().toLowerCase()
+    return id === 'happywan-prime' || (isDashScope && id !== '' && !knownVideoModel.test(id))
+  })
+  return include4K ? [...videoResolutions, '4K'] : videoResolutions
+}
 
 export function unitsForMode(mode: ModelBillingMode): ModelPriceUnit[] {
   switch (mode) {
@@ -30,11 +40,12 @@ export function unitsForMode(mode: ModelBillingMode): ModelPriceUnit[] {
 
 export function createModelPriceForm(model: AdminModelPolicy): ModelPriceForm {
   const price = model.pricing ?? model.default_pricing
-  const mode = price?.billing_mode ?? (/^(wan3\.0-video(-prime)?$|happyhorse-|doubao-seedance-)/i.test(model.model.trim()) ? 'video'
+  const mode = price?.billing_mode ?? (knownVideoModel.test(model.model.trim()) ? 'video'
     : /tts|cosyvoice/i.test(model.model) ? 'audio'
     : /asr|paraformer/i.test(model.model) ? 'audio' : 'token')
   const unit = price?.price_unit ?? (mode === 'audio' && /tts|cosyvoice/i.test(model.model) ? 'character' : unitsForMode(mode)[0])
-  const resolutions = new Map<string, number | undefined>(videoResolutions.map(resolution => [resolution, undefined]))
+  const labels = videoResolutionsForModels([model.model], model.platforms.includes('dashscope'))
+  const resolutions = new Map<string, number | undefined>(labels.map(resolution => [resolution, undefined]))
   for (const tier of price?.resolution_prices ?? []) resolutions.set(tier.resolution.trim().toUpperCase(), tier.unit_price)
   return {
     billing_mode: mode, price_unit: unit,

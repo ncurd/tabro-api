@@ -36,6 +36,7 @@ func TestFallbackPricingFile_ContainsLatestOpenAIAndAnthropicModels(t *testing.T
 	require.NoError(t, err)
 
 	for _, model := range []string{
+		"gpt-6.3-astra",
 		"gpt-6.2-astra",
 		"gpt-6.2-sol",
 		"gpt-6-astra",
@@ -84,6 +85,7 @@ func TestFallbackPricingFile_NewModelsUseOfficialPricing(t *testing.T) {
 		cacheRead    float64
 		cacheWrite1h float64
 	}{
+		{model: "gpt-6.3-astra", input: 8e-6, output: 40e-6, cacheWrite: 10e-6, cacheRead: 0.4e-6},
 		{model: "gpt-6.2-astra", input: 8e-6, output: 40e-6, cacheWrite: 10e-6, cacheRead: 0.4e-6},
 		{model: "gpt-6.2-sol", input: 2e-6, output: 10e-6, cacheWrite: 2.5e-6, cacheRead: 0.1e-6},
 		{model: "gpt-6-astra", input: 10e-6, output: 50e-6, cacheWrite: 12.5e-6, cacheRead: 1e-6},
@@ -106,7 +108,8 @@ func TestFallbackPricingFile_NewModelsUseOfficialPricing(t *testing.T) {
 			require.InDelta(t, tt.input, pricing.InputCostPerToken, 1e-12)
 			require.InDelta(t, tt.output, pricing.OutputCostPerToken, 1e-12)
 			require.InDelta(t, tt.cacheWrite, pricing.CacheCreationInputTokenCost, 1e-12)
-			if strings.HasPrefix(tt.model, "gpt-6.2-") {
+			if tt.model == "gpt-6.3-astra" || strings.HasPrefix(tt.model, "gpt-6.2-") {
+				require.Equal(t, 1050000, pricing.ContextWindow)
 				require.InDelta(t, 2*tt.cacheWrite, pricing.CacheCreationInputTokenCost12h, 1e-12)
 				require.InDelta(t, 4*tt.cacheWrite, pricing.CacheCreationInputTokenCost12hPriority, 1e-12)
 			}

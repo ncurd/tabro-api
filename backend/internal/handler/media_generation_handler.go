@@ -378,7 +378,7 @@ func sameMediaGroup(a, b *int64) bool {
 func expectedVideoPlatform(model string) string {
 	model = strings.ToLower(strings.TrimSpace(model))
 	switch {
-	case strings.Contains(model, "happyhorse"), strings.HasPrefix(model, "wan"):
+	case service.IsHappyWanModel(model), strings.Contains(model, "happyhorse"), strings.HasPrefix(model, "wan"):
 		return service.PlatformDashScope
 	case strings.Contains(model, "seedance"):
 		return service.PlatformVolcengineArk
@@ -435,7 +435,17 @@ func mediaJobResponse(job *service.MediaGenerationJob) gin.H {
 	if job.VideoRatio != "" {
 		resp["ratio"] = job.VideoRatio
 	}
-	if lastFrame := gjson.GetBytes(job.UpstreamResponseJSON, "content.last_frame_url").String(); lastFrame != "" {
+	lastFrame := gjson.GetBytes(job.UpstreamResponseJSON, "content.last_frame_url").String()
+	if job.Kind == service.MediaJobKindVideoGeneration && job.Provider == service.MediaProviderDashScope {
+		lastFrame = gjson.GetBytes(job.UpstreamResponseJSON, "output.last_frame_url").String()
+		if format := gjson.GetBytes(job.UpstreamResponseJSON, "output.output_format").String(); format != "" {
+			resp["output_format"] = format
+		}
+		if dynamicRange := gjson.GetBytes(job.UpstreamResponseJSON, "usage.dynamic_range").String(); dynamicRange != "" {
+			resp["dynamic_range"] = dynamicRange
+		}
+	}
+	if lastFrame != "" {
 		resp["last_frame_url"] = lastFrame
 	}
 

@@ -11,13 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBillingGPT62OfficialRatesAcrossSourcesTiersAndContext(t *testing.T) {
+func TestBillingGPT62And63OfficialRatesAcrossSourcesTiersAndContext(t *testing.T) {
 	for source, billing := range latestModelBillingServices(t) {
 		t.Run(source, func(t *testing.T) {
 			for _, model := range []struct {
 				id                                   string
 				input, output, cacheWrite, cacheRead float64
 			}{
+				{"gpt-6.3-astra", 8e-6, 40e-6, 10e-6, .4e-6},
 				{"gpt-6.2-astra", 8e-6, 40e-6, 10e-6, .4e-6},
 				{"gpt-6.2-sol", 2e-6, 10e-6, 2.5e-6, .1e-6},
 			} {
@@ -30,6 +31,9 @@ func TestBillingGPT62OfficialRatesAcrossSourcesTiersAndContext(t *testing.T) {
 						name       string
 						multiplier float64
 					}{{"default", 1}, {"fast", 2}, {"priority", 2}, {"ultrafast", openAIGPT62UltrafastMultiplierAt(time.Now())}} {
+						if tier.name == "ultrafast" && model.id == "gpt-6.3-astra" {
+							continue
+						}
 						tokens := UsageTokens{InputTokens: input, OutputTokens: 1000, CacheCreationTokens: 20000, CacheReadTokens: 2000,
 							CacheCreation30mTokens: 12500, CacheCreation12hTokens: 7500}
 						legacy, err := billing.CalculateCostWithServiceTier(model.id, tokens, 1.7, tier.name)
@@ -97,4 +101,22 @@ func TestGPT62CreditReservationBoundsUltrafastProjectDefaults(t *testing.T) {
 	actual, err := billing.CalculateCostWithServiceTier("gpt-6.2-astra", UsageTokens{InputTokens: 300000, OutputTokens: 1000}, 1, "ultrafast")
 	require.NoError(t, err)
 	require.InDelta(t, actual.ActualCost, maximum, 1e-12)
+}
+
+func TestGPT63CreditReservationCoversFastAndLongCacheWithoutUltrafast(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for source, billing := range latestModelBillingServices(t) {
+		t.Run(source, func(t *testing.T) {
+			pricing, err := billing.GetModelPricing(model)
+			require.NoError(t, err)
+			require.Zero(t, pricing.UltrafastMultiplier)
+			prices := NewModelPricingResolver(nil, billing).Resolve(context.Background(), PricingInput{Model: model})
+			maximum, err := maximumGatewayTokenCost(billing, prices, model, map[string]bc.Decimal{
+				"input_tokens": "300000", "output_tokens": "1000", "cache_read_tokens": "100",
+				"cache_write_tokens": "200", "cache_write_5m_tokens": "0", "cache_write_1h_tokens": "0", "image_output_tokens": "0",
+			}, "default", 1)
+			require.NoError(t, err)
+			require.InDelta(t, 2*(300000*16e-6+1000*60e-6+100*.8e-6+200*40e-6), maximum, 1e-12)
+		})
+	}
 }

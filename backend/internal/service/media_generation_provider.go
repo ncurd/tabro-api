@@ -30,6 +30,8 @@ type VideoGenerationRequest struct {
 	Duration              int                    `json:"duration,omitempty"`
 	Ratio                 string                 `json:"ratio,omitempty"`
 	Resolution            string                 `json:"resolution,omitempty"`
+	DynamicRange          string                 `json:"dynamic_range,omitempty"`
+	ReferenceTaskType     string                 `json:"reference_task_type,omitempty"`
 	Watermark             *bool                  `json:"watermark,omitempty"`
 	GenerateAudio         *bool                  `json:"generate_audio,omitempty"`
 	Seed                  *int64                 `json:"seed,omitempty"`
@@ -91,9 +93,11 @@ func videoMediaInputKind(mediaType string) string {
 // Provider restrictions are checked before submission: this gateway never
 // uploads inline material on the caller's behalf to manufacture a public URL.
 func validateVideoProviderMedia(req VideoGenerationRequest, ark bool) error {
+	// HappyWan shares Ark's inline formats and sizes. Only Ark accepts asset IDs.
+	extendedInline := ark || IsHappyWanModel(req.Model)
 	for i, media := range req.Media {
 		kind := videoMediaInputKind(media.Type)
-		allowData := kind == "image" || (ark && kind == "audio")
+		allowData := kind == "image" || (extendedInline && kind == "audio")
 		if err := ValidateMediaInputURL(media.URL, kind, allowData, ark); err != nil {
 			return &InvalidMediaRequestError{Message: fmt.Sprintf("media[%d].url: %s", i, err)}
 		}
@@ -105,7 +109,7 @@ func validateVideoProviderMedia(req VideoGenerationRequest, ark bool) error {
 			return &InvalidMediaRequestError{Message: fmt.Sprintf("media[%d].url: %s", i, err)}
 		}
 		maxBytes := int64(20 << 20)
-		if ark {
+		if extendedInline {
 			maxBytes = 30 << 20
 			if kind == "audio" {
 				maxBytes = 15 << 20
@@ -119,9 +123,9 @@ func validateVideoProviderMedia(req VideoGenerationRequest, ark bool) error {
 		case "image/jpeg", "image/png", "image/bmp", "image/webp":
 			validMIME = kind == "image"
 		case "image/tiff", "image/gif", "image/heic", "image/heif":
-			validMIME = ark && kind == "image"
+			validMIME = extendedInline && kind == "image"
 		case "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav":
-			validMIME = ark && kind == "audio"
+			validMIME = extendedInline && kind == "audio"
 		}
 		if !validMIME {
 			return &InvalidMediaRequestError{Message: fmt.Sprintf("media[%d].url: unsupported inline %s MIME type %s", i, kind, mediaType)}
@@ -168,6 +172,12 @@ func buildDashScopeVideoRequest(req VideoGenerationRequest) ([]byte, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
+	happyWan := IsHappyWanModel(req.Model)
+	if happyWan {
+		if err := validateHappyWanRequest(req); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateVideoProviderMedia(req, false); err != nil {
 		return nil, err
 	}
@@ -192,15 +202,29 @@ func buildDashScopeVideoRequest(req VideoGenerationRequest) ([]byte, error) {
 	if req.Watermark != nil {
 		parameters["watermark"] = *req.Watermark
 	}
-	if req.Seed != nil {
-		parameters["seed"] = *req.Seed
-	}
-
 	if req.GenerateAudio != nil {
 		parameters["audio"] = *req.GenerateAudio
 	}
-	if req.PromptExtend != nil {
-		parameters["prompt_extend"] = *req.PromptExtend
+	if happyWan {
+		if req.ReferenceTaskType != "" {
+			parameters["reference_task_type"] = req.ReferenceTaskType
+		}
+		if req.DynamicRange != "" {
+			parameters["dynamic_range"] = req.DynamicRange
+		}
+		if req.ReturnLastFrame != nil {
+			parameters["return_last_frame"] = *req.ReturnLastFrame
+		}
+		if req.OutputFormat != "" {
+			parameters["output_format"] = req.OutputFormat
+		}
+	} else {
+		if req.Seed != nil {
+			parameters["seed"] = *req.Seed
+		}
+		if req.PromptExtend != nil {
+			parameters["prompt_extend"] = *req.PromptExtend
+		}
 	}
 
 	body := map[string]any{

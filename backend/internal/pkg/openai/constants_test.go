@@ -4,6 +4,7 @@ import "testing"
 
 func TestDefaultModels_ContainsLatestOpenAIModels(t *testing.T) {
 	want := []string{
+		"gpt-6.3-astra",
 		"gpt-6.2-astra",
 		"gpt-6.2-sol",
 		"gpt-6.1-sol",
@@ -46,11 +47,11 @@ func TestDefaultModels_ContainsLatestOpenAIModels(t *testing.T) {
 	}
 
 	latest := DefaultModels[0]
-	if latest.ID != "gpt-6.2-astra" {
-		t.Fatalf("expected gpt-6.2-astra to be the first default model, got %q", latest.ID)
+	if latest.ID != "gpt-6.3-astra" {
+		t.Fatalf("expected gpt-6.3-astra to be the first default model, got %q", latest.ID)
 	}
-	if latest.DisplayName != "GPT-6.2 Astra" || latest.OwnedBy != "openai" {
-		t.Fatalf("unexpected gpt-6.2-astra metadata: %+v", latest)
+	if latest.DisplayName != "GPT-6.3 Astra" || latest.OwnedBy != "openai" {
+		t.Fatalf("unexpected gpt-6.3-astra metadata: %+v", latest)
 	}
 }
 

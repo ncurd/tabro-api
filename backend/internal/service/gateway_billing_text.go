@@ -10,6 +10,7 @@ import (
 
 	bc "github.com/Wei-Shaw/sub2api/internal/billingcenter"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyun"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
 func textBillingQuoteRequest(path, operationID string, body []byte, prices ...*PricingService) (bc.QuoteRequest, error) {
@@ -40,7 +41,7 @@ func textBillingQuoteRequest(path, operationID string, body []byte, prices ...*P
 					return false
 				}
 				switch typ {
-				case "input_audio", "audio", "file", "input_file", "video", "web_search", "web_search_preview", "computer_use_preview", "image_generation", "code_interpreter":
+				case "input_audio", "audio", "file", "input_file", "video", "video_read", "web_search", "web_search_preview", "computer_use_preview", "image_generation", "code_interpreter":
 					return false
 				}
 			}
@@ -124,7 +125,7 @@ func (s *PricingService) GetTextModelCapabilities(model string) (TextModelCapabi
 	}
 	// Reasoning aliases are accepted only when the compatibility adapter has an
 	// explicit mapping to this exact model. Unknown suffixes remain unbounded.
-	if normalized, _, ok := splitOpenAICompatReasoningModel(model); ok && (normalized == "gpt-6.1-sol" || isOpenAIGPT62Model(normalized)) {
+	if normalized, _, ok := splitOpenAICompatReasoningModel(model); ok && normalized == openai.RequiredReasoningFamily(normalized) {
 		model = normalized
 	}
 	var pricing *LiteLLMModelPricing
@@ -150,7 +151,7 @@ func (s *PricingService) GetTextModelCapabilities(model string) (TextModelCapabi
 	// Keep newly released models usable if the remote catalog has not caught up.
 	var fallback *LiteLLMModelPricing
 	switch model {
-	case "gpt-6.2-astra":
+	case "gpt-6.3-astra", "openai/gpt-6.3-astra", "gpt-6.2-astra":
 		fallback = openAIGPT62AstraFallbackPricing
 	case "gpt-6.2-sol":
 		fallback = openAIGPT62SolFallbackPricing
@@ -183,7 +184,14 @@ func (s *PricingService) GetTextModelCapabilities(model string) (TextModelCapabi
 	if input <= 0 && fallback != nil {
 		input = fallback.MaxInputTokens
 	}
-	return TextModelCapabilities{MaxInputTokens: int64(input), MaxOutputTokens: int64(pricing.MaxOutputTokens), MayUseCodexOAuth: strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "o1") || strings.HasPrefix(model, "o3") || strings.HasPrefix(model, "o4") || pricing.LiteLLMProvider == "openai"}, true
+	window := pricing.ContextWindow
+	if window <= 0 && fallback != nil {
+		window = fallback.ContextWindow
+	}
+	return TextModelCapabilities{
+		MaxInputTokens: int64(input), MaxOutputTokens: int64(pricing.MaxOutputTokens), ContextWindow: int64(window),
+		MayUseCodexOAuth: strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "o1") || strings.HasPrefix(model, "o3") || strings.HasPrefix(model, "o4") || pricing.LiteLLMProvider == "openai",
+	}, true
 }
 
 func billingCanonicalTextPath(path string) string {
@@ -239,9 +247,10 @@ func boundTextRequest(path string, body []byte, pricing *PricingService) ([]byte
 			}
 		}
 	}
+	targetModel := normalizeCodexModel(model)
 	for _, effort := range efforts {
-		if err := validateGPT61SolReasoning(model, normalizeCodexModel(model), effort); err != nil {
-			return nil, 0, err
+		if err := validateOpenAIModelOptions(model, targetModel, effort, body); err != nil {
+			return nil, 0, NewBillingRequestError(BillingRequestInvalid, err.Error(), err)
 		}
 	}
 	capability, known := pricing.GetTextModelCapabilities(model)

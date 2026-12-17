@@ -213,6 +213,24 @@ describe('EditAccountModal', () => {
     })
   })
 
+  it('keeps the HappyWan workspace endpoint and model mapping when saving a DashScope account', async () => {
+    const account = buildAccount()
+    account.platform = 'dashscope'
+    account.credentials = {
+      api_key: 'media-key',
+      base_url: 'https://workspace-123.cn-beijing.maas.aliyuncs.com',
+      model_mapping: { 'my-video': 'happywan-prime' }
+    }
+    updateAccountMock.mockReset()
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    await wrapper.setProps({ show: true })
+    expect(wrapper.text()).toContain('admin.accounts.media.wanBaseUrlHint')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).toMatchObject(account.credentials)
+    wrapper.unmount()
+  })
+
   it('keeps Azure subscription credentials while updating its region', async () => {
     const account = buildAccount()
     account.platform = 'azure_speech'

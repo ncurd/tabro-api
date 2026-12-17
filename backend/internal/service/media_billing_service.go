@@ -418,16 +418,8 @@ func mediaBillableUnits(job *MediaGenerationJob, kind string) (float64, string, 
 		var duration gjson.Result
 		tier := ""
 		if job.Provider == MediaProviderDashScope {
-			duration = gjson.GetBytes(body, "usage.output_video_duration")
-			if !duration.Exists() {
-				duration = gjson.GetBytes(body, "usage.duration")
-			}
-			tier = gjson.GetBytes(body, "usage.resolution").String()
-			if tier == "" {
-				if sr := gjson.GetBytes(body, "usage.SR").String(); sr != "" {
-					tier = strings.TrimSuffix(strings.ToUpper(sr), "P") + "P"
-				}
-			}
+			duration = job.dashScopeOutputVideoDuration(body)
+			tier = dashScopeVideoResolution(body)
 		} else {
 			duration = gjson.GetBytes(body, "duration")
 			if !duration.Exists() {
