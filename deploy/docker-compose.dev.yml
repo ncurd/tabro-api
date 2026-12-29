@@ -25,6 +25,7 @@ services:
     environment:
       - AUTO_SETUP=true
       - SERVER_HOST=0.0.0.0
+      - TABRO_WEB_SEARCH_BILLING_KEY=${TABRO_WEB_SEARCH_BILLING_KEY:-}
       - SERVER_PORT=8080
       - SERVER_MODE=debug
       - RUN_MODE=${RUN_MODE:-standard}

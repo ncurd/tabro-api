@@ -15,6 +15,7 @@ import (
 
 func textBillingQuoteRequest(path, operationID string, body []byte, prices ...*PricingService) (bc.QuoteRequest, error) {
 	q := bc.QuoteRequest{OperationID: operationID, ServiceTier: "default", RequestPayloadHash: HashUsageRequestPayload(append([]byte(path+"\x00"), body...))}
+	actualPath := path
 	path = billingCanonicalTextPath(path)
 	switch path {
 	case "/v1/messages", "/v1/responses", "/responses", "/v1/chat/completions", "/chat/completions", "/ws/responses":
@@ -29,7 +30,11 @@ func textBillingQuoteRequest(path, operationID string, body []byte, prices ...*P
 	if json.Unmarshal(payload["model"], &model) != nil || strings.TrimSpace(model) == "" {
 		return q, NewBillingRequestError(BillingRequestInvalid, "model is required")
 	}
-	// Non-text inputs and server-hosted tools need their own bounded meters.
+	searchLimit, err := nativeSearchBound(actualPath, model, payload)
+	if err != nil {
+		return q, err
+	}
+	// Non-text inputs and other server-hosted tools need their own bounded meters.
 	var raw any
 	_ = json.Unmarshal(body, &raw)
 	var textOnly func(any) bool
@@ -37,11 +42,11 @@ func textBillingQuoteRequest(path, operationID string, body []byte, prices ...*P
 		switch x := v.(type) {
 		case map[string]any:
 			if typ, ok := x["type"].(string); ok {
-				if typ == "mcp" || typ == "file_search" || strings.HasPrefix(typ, "web_search") || strings.HasPrefix(typ, "code_execution") || strings.HasPrefix(typ, "tool_search") {
+				if typ == "mcp" || typ == "file_search" || (strings.HasPrefix(typ, "web_search") && !allowedSearchItem(typ, searchLimit)) || strings.HasPrefix(typ, "code_execution") || strings.HasPrefix(typ, "tool_search") {
 					return false
 				}
 				switch typ {
-				case "input_audio", "audio", "file", "input_file", "video", "video_read", "web_search", "web_search_preview", "computer_use_preview", "image_generation", "code_interpreter":
+				case "input_audio", "audio", "file", "input_file", "video", "video_read", "computer_use_preview", "image_generation", "code_interpreter":
 					return false
 				}
 			}
@@ -105,6 +110,9 @@ func textBillingQuoteRequest(path, operationID string, body []byte, prices ...*P
 	input := bc.Decimal(strconv.FormatInt(capability.MaxInputTokens, 10))
 	output := bc.Decimal(strconv.FormatInt(maxOutput, 10))
 	q.MaximumUsage = map[string]bc.Decimal{"input_tokens": input, "output_tokens": output, "cache_read_tokens": input, "cache_write_tokens": input, "cache_write_5m_tokens": input, "cache_write_1h_tokens": input, "image_output_tokens": "0", "request_count": "1", "image_count": "0"}
+	if searchLimit > 0 {
+		q.MaximumUsage[searchMeter] = bc.Decimal(strconv.Itoa(searchLimit))
+	}
 	return q, nil
 }
 
@@ -338,6 +346,9 @@ func (s *OpenAIGatewayService) validateCentralOutputBound(ctx context.Context, a
 	}
 	var model string
 	_ = json.Unmarshal(payload["model"], &model)
+	if err := checkNativeSearchBody(e, "/v1/responses", model, payload); err != nil {
+		return err
+	}
 	var pricing *PricingService
 	if s.billingService != nil {
 		pricing = s.billingService.pricingService
@@ -414,6 +425,9 @@ func (s *GatewayService) validateCentralAnthropicBound(ctx context.Context, body
 	}
 	if model == "" {
 		_ = json.Unmarshal(payload["model"], &model)
+	}
+	if err := checkNativeSearchBody(e, "/v1/messages", model, payload); err != nil {
+		return err
 	}
 	// Bedrock's explicit namespace and inference-profile region are transport
 	// wrappers, not price-family inference.

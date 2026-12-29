@@ -119,6 +119,14 @@ func attachCentralUsageMeters(ctx context.Context, cmd *UsageBillingCommand, usa
 		if len(e.OriginalMaximumUsage) == 0 {
 			return fmt.Errorf("%w: original usage bounds are unavailable", bc.ErrState)
 		}
+		actual, amountErr := gatewayCreditDecimal(cmd.ActualCost, false)
+		if amountErr != nil {
+			return amountErr
+		}
+		actual, amountErr = attachNativeSearchCharge(e, cmd, usage, actual)
+		if amountErr != nil {
+			return amountErr
+		}
 		for meter, measured := range usage {
 			bound, ok := e.OriginalMaximumUsage[meter]
 			measuredValue, measuredErr := decimal.NewFromString(string(measured))
@@ -126,10 +134,6 @@ func attachCentralUsageMeters(ctx context.Context, cmd *UsageBillingCommand, usa
 			if !ok || measuredErr != nil || boundErr != nil || measuredValue.IsNegative() || measuredValue.GreaterThan(boundValue) {
 				return fmt.Errorf("%w: actual %s usage exceeds the original gateway bound", bc.ErrState, meter)
 			}
-		}
-		actual, amountErr := gatewayCreditDecimal(cmd.ActualCost, false)
-		if amountErr != nil {
-			return amountErr
 		}
 		limit, limitErr := decimal.NewFromString(string(maximum))
 		value, valueErr := decimal.NewFromString(string(actual))

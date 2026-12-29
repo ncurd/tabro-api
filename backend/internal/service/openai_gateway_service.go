@@ -204,6 +204,7 @@ func (s *OpenAICodexUsageSnapshot) Normalize() *NormalizedCodexLimits {
 
 // OpenAIUsage represents OpenAI API response usage
 type OpenAIUsage struct {
+	search                   *searchReceipt
 	InputTokens              int `json:"input_tokens"`
 	OutputTokens             int `json:"output_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
@@ -3163,6 +3164,9 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		// When the terminal event has an empty output array, reconstruct
 		// output from accumulated delta events so the client gets full content.
 		if len(gjson.GetBytes(finalResponse, "output").Array()) == 0 {
+			if strings.Contains(bodyText, "web_search_call") {
+				usage.search = s.parseSSEUsageFromBody(bodyText).search
+			}
 			if outputJSON, reconstructed := reconstructResponseOutputFromSSE(bodyText); reconstructed {
 				if patched, err := sjson.SetRawBytes(finalResponse, "output", outputJSON); err == nil {
 					finalResponse = patched
@@ -4009,6 +4013,17 @@ func (s *OpenAIGatewayService) parseSSEUsageBytes(data []byte, usage *OpenAIUsag
 		return
 	}
 	eventType := gjson.GetBytes(data, "type").String()
+	if (eventType == "response.output_item.added" || eventType == "response.output_item.done") && gjson.GetBytes(data, "item.type").String() == "web_search_call" {
+		if usage.search == nil {
+			usage.search = &searchReceipt{}
+		}
+		if eventType == "response.output_item.added" {
+			usage.search.started(gjson.GetBytes(data, "item.id"))
+		} else {
+			usage.search.responsesItem(gjson.GetBytes(data, "item"))
+		}
+		return
+	}
 	if !isOpenAIResponseTerminalEventType(eventType) {
 		return
 	}
@@ -4020,6 +4035,9 @@ func (s *OpenAIGatewayService) parseSSEUsageBytes(data []byte, usage *OpenAIUsag
 	applyOpenAICacheWriteJSON(usage, gjson.GetBytes(data, "response.usage.input_tokens_details"))
 	usage.ImageOutputTokens = int(gjson.GetBytes(data, "response.usage.output_tokens_details.image_tokens").Int())
 	usage.ResponseServiceTier = gjson.GetBytes(data, "response.service_tier").String()
+	if eventType == "response.completed" {
+		usage.completeSearch(gjson.GetBytes(data, "response"))
+	}
 }
 
 func extractOpenAIUsageFromJSONBytes(body []byte) (OpenAIUsage, bool) {
@@ -4045,6 +4063,7 @@ func extractOpenAIUsageFromJSONBytes(body []byte) (OpenAIUsage, bool) {
 	}
 	applyOpenAICacheWriteJSON(&usage, gjson.GetBytes(body, "usage.input_tokens_details"))
 	applyOpenAIImageUsageDetails(body, &usage)
+	usage.completeSearch(gjson.ParseBytes(body))
 	return usage, true
 }
 
@@ -4133,6 +4152,9 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		// output from accumulated delta events so the client gets full content.
 		// gjson Array() returns empty slice for null, missing, or empty arrays.
 		if len(gjson.GetBytes(finalResponse, "output").Array()) == 0 {
+			if strings.Contains(bodyText, "web_search_call") {
+				usage.search = s.parseSSEUsageFromBody(bodyText).search
+			}
 			if outputJSON, reconstructed := reconstructResponseOutputFromSSE(bodyText); reconstructed {
 				if patched, err := sjson.SetRawBytes(finalResponse, "output", outputJSON); err == nil {
 					finalResponse = patched
@@ -5342,6 +5364,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			Account:               account,
 			Subscription:          subscription,
 			UpstreamRequestID:     result.RequestID,
+			search:                result.Usage.search,
 			RequestPayloadHash:    resolveUsageBillingPayloadFingerprint(ctx, input.RequestPayloadHash),
 			IsSubscriptionBill:    isSubscriptionBilling,
 			AccountRateMultiplier: accountRateMultiplier,

@@ -37,23 +37,24 @@ type AdminHandlers struct {
 
 // Handlers contains all HTTP handlers
 type Handlers struct {
-	Auth            *AuthHandler
-	User            *UserHandler
-	APIKey          *APIKeyHandler
-	Usage           *UsageHandler
-	Redeem          *RedeemHandler
-	Subscription    *SubscriptionHandler
-	Announcement    *AnnouncementHandler
-	ModelPricing    *ModelPricingHandler
-	Admin           *AdminHandlers
-	Gateway         *GatewayHandler
-	BillingUsage    *GatewayBillingUsageHandler
-	OpenAIGateway   *OpenAIGatewayHandler
-	MediaGeneration *MediaGenerationHandler
-	Setting         *SettingHandler
-	Totp            *TotpHandler
-	Payment         *PaymentHandler
-	PaymentWebhook  *PaymentWebhookHandler
+	Auth             *AuthHandler
+	User             *UserHandler
+	APIKey           *APIKeyHandler
+	Usage            *UsageHandler
+	Redeem           *RedeemHandler
+	Subscription     *SubscriptionHandler
+	Announcement     *AnnouncementHandler
+	ModelPricing     *ModelPricingHandler
+	Admin            *AdminHandlers
+	Gateway          *GatewayHandler
+	BillingUsage     *GatewayBillingUsageHandler
+	WebSearchBilling *GatewayWebSearchHandler
+	OpenAIGateway    *OpenAIGatewayHandler
+	MediaGeneration  *MediaGenerationHandler
+	Setting          *SettingHandler
+	Totp             *TotpHandler
+	Payment          *PaymentHandler
+	PaymentWebhook   *PaymentWebhookHandler
 }
 
 // BuildInfo contains build-time information

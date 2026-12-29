@@ -31,6 +31,8 @@ func RegisterGatewayRoutes(
 	// Financial reads validate their bearer directly and never enter model
 	// routing, invocation idempotency, admission or supplier dispatch middleware.
 	r.GET("/v1/billing/usage", h.BillingUsage.List)
+	r.POST("/v1/billing/web-search/dispatch", h.WebSearchBilling.Dispatch)
+	r.POST("/v1/billing/web-search/complete", h.WebSearchBilling.Complete)
 
 	// 未分组 Key 拦截中间件（按协议格式区分错误响应）
 	requireGroupAnthropic := middleware.RequireGroupAssignment(settingService, middleware.AnthropicErrorWriter)

@@ -52,6 +52,19 @@ func TestGatewayBillingUsageRouteBypassesInvocationAuthenticationAndRouting(t *t
 	require.Zero(t, authCalls, "billing reads never enter the supplier admission chain")
 }
 
+func TestGatewayWebSearchRoutesBypassModelRoutingAndRequirePrivateKey(t *testing.T) {
+	router := gin.New()
+	RegisterGatewayRoutes(router, &handler.Handlers{}, servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
+		c.AbortWithStatus(http.StatusTeapot)
+	}), nil, nil, nil, nil, nil, &config.Config{})
+	for _, action := range []string{"dispatch", "complete"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/billing/web-search/"+action, nil))
+		require.Equal(t, http.StatusServiceUnavailable, w.Code)
+		require.JSONEq(t, `{"error":"web_search_billing_unavailable"}`, w.Body.String())
+	}
+}
+
 func TestGatewayRoutesOpenAIResponsesCompactPathIsRegistered(t *testing.T) {
 	router := newGatewayRoutesTestRouter()
 

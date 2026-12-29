@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	bc "github.com/Wei-Shaw/sub2api/internal/billingcenter"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -22,7 +23,7 @@ func gatewayBillingUsageSchema(t *testing.T, db *sql.DB) {
  CREATE TABLE accounts(id bigint PRIMARY KEY,extra jsonb NOT NULL DEFAULT '{}',updated_at timestamptz DEFAULT NOW(),deleted_at timestamptz);
  INSERT INTO users(id) VALUES(1);INSERT INTO accounts(id) VALUES(2);`)
 	require.NoError(t, err)
-	for _, name := range []string{"071_add_usage_billing_dedup.sql", "073_add_usage_billing_dedup_archive.sql", "114_add_gateway_usage_ledger.sql", "115_add_gateway_upstream_request_id.sql", "119_billing_center_account_routes.sql", "121_billing_center_workspace_routes.sql", "132_gateway_billing_usage_identity.sql"} {
+	for _, name := range []string{"071_add_usage_billing_dedup.sql", "073_add_usage_billing_dedup_archive.sql", "114_add_gateway_usage_ledger.sql", "115_add_gateway_upstream_request_id.sql", "119_billing_center_account_routes.sql", "121_billing_center_workspace_routes.sql", "132_gateway_billing_usage_identity.sql", "133_gateway_web_search_usage.sql"} {
 		data, err := migrations.FS.ReadFile(name)
 		require.NoError(t, err)
 		_, err = db.Exec(string(data))
@@ -123,4 +124,45 @@ func TestBillingCenterRoutesAndShadowKeepFrozenEstimateWithoutCenterCharge(t *te
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(encoded, &safe))
 	require.NotContains(t, safe, "subject_proof")
+}
+
+func TestBillingCenterNativeSearchCreditsMatchOnlyModelSettlement(t *testing.T) {
+	ctx := context.Background()
+	center, db := billingCenterTestRepository(t)
+	gatewayBillingUsageSchema(t, db)
+	op := billingCenterTestDispatched(t, center)
+	const amount bc.Decimal = "120000000.1250000002"
+	event, err := bc.NewSettlement(op.Key, op.ReservationID, bc.SettleRequest{
+		TransitionRequest: bc.TransitionRequest{EventID: "settle:" + op.OperationID, ExpectedVersion: op.RemoteVersion},
+		UsageItemID:       op.OperationID, Usage: map[string]bc.Decimal{"credit_amount": amount},
+		EvidenceReference: "gateway_usage_ledger:" + op.OperationID, UsageComplete: true,
+	})
+	require.NoError(t, err)
+	issuer := "https://auth.example"
+	cmd := service.UsageBillingCommand{
+		RequestID: op.OperationID, APIKeyID: 3, UserID: 1, AccountID: 2, AccountType: service.AccountTypeAPIKey,
+		OIDCIssuer: &issuer, OIDCSubject: &op.ActorUserID, OIDCTenant: &op.TenantID,
+		Model: "gpt-6.1-sol", BillingMode: "central", InputTokens: 20, OutputTokens: 10, RateMultiplier: 20,
+		ActualCost: 0.125, WebSearchRequests: 2, WebSearchCredits: "120000000.0000000002", ExactActualCost: amount, CentralEvent: &event,
+	}
+	repo := NewUsageBillingRepository(nil, db)
+	for _, applied := range []bool{true, false} {
+		result, err := repo.Apply(ctx, &cmd)
+		require.NoError(t, err)
+		require.Equal(t, applied, result.Applied)
+	}
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM billing_center_outbox`).Scan(&count))
+	require.Equal(t, 1, count)
+	page, err := NewGatewayBillingUsageRepository(db).ListGatewayBillingUsage(ctx, service.GatewayBillingUsageQuery{
+		Identity: service.GatewayBillingUsageIdentity{Issuer: issuer, Subject: op.ActorUserID, Tenant: op.TenantID, AppID: op.OriginAppID},
+		Start:    time.Now().Add(-time.Hour), End: time.Now().Add(time.Hour), Timezone: "UTC", Page: 1, PageSize: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, amount, page.Items[0].Credits)
+	require.Equal(t, 2, page.Items[0].WebSearchRequests)
+	require.Equal(t, cmd.WebSearchCredits, page.Items[0].WebSearchCredits)
+	require.Len(t, page.Daily, 1)
+	require.Equal(t, amount, page.Daily[0].Credits)
 }

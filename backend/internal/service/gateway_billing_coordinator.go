@@ -373,6 +373,22 @@ func (s *GatewayBillingCoordinator) prepareWithQuote(ctx context.Context, route 
 		quoteReq.ChargeMode = bc.ChargeModeActualUsage
 	}
 	actualUsage := quoteReq.ChargeMode == bc.ChargeModeActualUsage
+	searchBound := businessBounds[searchMeter]
+	if searchBound != "" {
+		if previousOperation != nil {
+			var snapshot gatewayCreditPriceSnapshot
+			if json.Unmarshal(pricingSnapshot, &snapshot) != nil || snapshot.SearchUnitCredits == "" {
+				return nil, bc.ErrConflict
+			}
+		}
+		platform := PlatformOpenAI
+		if path == "/v1/messages" {
+			platform = PlatformAnthropic
+		}
+		if route.Mode != "central" || s.creditPricer == nil || apiKey == nil || apiKey.Group == nil || apiKey.Group.Platform != platform || (!actualUsage && searchBound == "100") {
+			return nil, NewBillingRequestError(BillingRequestUnsupported, "native search requires compatible central pricing and transport")
+		}
+	}
 	if route.Mode == "central" && s.creditPricer != nil {
 		if len(pricingSnapshot) > 0 {
 			if err := validateGatewayPricingIdentity(pricingSnapshot, apiKey); err != nil {
@@ -389,6 +405,12 @@ func (s *GatewayBillingCoordinator) prepareWithQuote(ctx context.Context, route 
 			maximum, pricingSnapshot, priceErr = s.creditPricer.MaximumCredit(priceCtx, apiKey, path, quoteReq)
 			if priceErr != nil {
 				return nil, priceErr
+			}
+			if searchBound != "" {
+				maximum, pricingSnapshot, priceErr = s.freezeSearchPrice(ctx, searchBound, maximum, pricingSnapshot)
+				if priceErr != nil {
+					return nil, priceErr
+				}
 			}
 		}
 		if actualUsage {

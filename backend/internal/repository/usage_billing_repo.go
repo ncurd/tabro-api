@@ -158,6 +158,10 @@ func isRetryableUsageBillingError(err error) bool {
 
 func insertGatewayUsageLedger(ctx context.Context, tx *sql.Tx, cmd *service.UsageBillingCommand) error {
 	var producerID, appID, operationID any
+	var actualCost any = cmd.ActualCost
+	if cmd.ExactActualCost != "" {
+		actualCost = string(cmd.ExactActualCost)
+	}
 	if cmd.CentralEvent != nil {
 		producerID = cmd.CentralEvent.ProducerClientID
 		appID = cmd.CentralEvent.OriginAppID
@@ -209,13 +213,15 @@ func insertGatewayUsageLedger(ctx context.Context, tx *sql.Tx, cmd *service.Usag
 			account_quota_cost,
 			billing_producer_client_id,
 			billing_origin_app_id,
-			billing_operation_id
+			billing_operation_id,
+			web_search_requests,
+			web_search_credits
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
 			$11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
 			$21, $22, $23, $24, $25, $26, $27, $28, $29, $30,
 			$31, $32, $33, $34, $35, $36, $37, $38, $39, $40,
-			$41, $42, $43, $44, $45
+			$41, $42, $43, $44, $45, $46, COALESCE(NULLIF($47, '')::numeric, 0)
 		)
 	`,
 		cmd.RequestID,
@@ -252,7 +258,7 @@ func insertGatewayUsageLedger(ctx context.Context, tx *sql.Tx, cmd *service.Usag
 		cmd.CacheReadCost,
 		cmd.ImageOutputCost,
 		cmd.TotalCost,
-		cmd.ActualCost,
+		actualCost,
 		cmd.RateMultiplier,
 		cmd.AccountRateMultiplier,
 		cmd.BalanceCost,
@@ -263,6 +269,8 @@ func insertGatewayUsageLedger(ctx context.Context, tx *sql.Tx, cmd *service.Usag
 		producerID,
 		appID,
 		operationID,
+		cmd.WebSearchRequests,
+		string(cmd.WebSearchCredits),
 	)
 	return err
 }

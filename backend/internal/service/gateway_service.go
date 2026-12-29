@@ -523,6 +523,7 @@ type AccountSelectionResult struct {
 
 // ClaudeUsage 表示Claude API返回的usage信息
 type ClaudeUsage struct {
+	search                   *searchReceipt
 	InputTokens              int    `json:"input_tokens"`
 	OutputTokens             int    `json:"output_tokens"`
 	CacheCreationInputTokens int    `json:"cache_creation_input_tokens"`
@@ -4027,7 +4028,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	}
 
 	// Web Search 模拟：纯 web_search 请求时，直接调用搜索 API 构造响应
-	if account != nil && s.shouldEmulateWebSearch(ctx, account, parsed.GroupID, parsed.Body) {
+	if !bc.IsCentral(ctx) && account != nil && s.shouldEmulateWebSearch(ctx, account, parsed.GroupID, parsed.Body) {
 		return s.handleWebSearchEmulation(ctx, c, account, parsed)
 	}
 
@@ -5116,6 +5117,7 @@ func (s *GatewayService) parseSSEUsagePassthrough(data string, usage *ClaudeUsag
 	}
 
 	parsed := gjson.Parse(data)
+	usage.searchEvent(parsed)
 	switch parsed.Get("type").String() {
 	case "message_start":
 		msgUsage := parsed.Get("message.usage")
@@ -5192,6 +5194,7 @@ func parseClaudeUsageFromResponseBody(body []byte) *ClaudeUsage {
 	}
 
 	parsed := gjson.ParseBytes(body)
+	usage.search = anthropicSearchReceipt(body)
 	usageNode := parsed.Get("usage")
 	if !usageNode.Exists() {
 		return usage
@@ -6941,6 +6944,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			eventChanged = true
 		}
 
+		usage.searchEvent(gjson.Parse(dataLine))
 		usagePatch := s.extractSSEUsagePatch(event)
 		if anthropicStreamEventIsTerminal(eventName, dataLine) {
 			sawTerminalEvent = true
@@ -7092,6 +7096,7 @@ func (s *GatewayService) parseSSEUsage(data string, usage *ClaudeUsage) {
 		return
 	}
 
+	usage.searchEvent(gjson.Parse(data))
 	if patch := s.extractSSEUsagePatch(event); patch != nil {
 		mergeSSEUsagePatch(usage, patch)
 	}
@@ -7332,6 +7337,7 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 		return nil, fmt.Errorf("parse response: %w", err)
 	}
 
+	response.Usage.search = anthropicSearchReceipt(body)
 	// 解析嵌套的 cache_creation 对象中的 5m/1h 明细
 	cc5m := gjson.GetBytes(body, "usage.cache_creation.ephemeral_5m_input_tokens")
 	cc1h := gjson.GetBytes(body, "usage.cache_creation.ephemeral_1h_input_tokens")
@@ -7450,6 +7456,7 @@ type usageLogBestEffortWriter interface {
 
 // postUsageBillingParams 统一扣费所需的参数
 type postUsageBillingParams struct {
+	search                *searchReceipt
 	Cost                  *CostBreakdown
 	User                  *User
 	APIKey                *APIKey
@@ -7561,6 +7568,7 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 	}
 
 	cmd := &UsageBillingCommand{
+		search:             p.search,
 		RequestID:          requestID,
 		UpstreamRequestID:  strings.TrimSpace(p.UpstreamRequestID),
 		APIKeyID:           p.APIKey.ID,
@@ -7644,6 +7652,11 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 		if repo == nil || cmd == nil {
 			return false, bc.ErrState
 		}
+		// A retried write can reuse a display log containing the combined
+		// amount. Only the frozen model cost is a valid input to the fee.
+		if cmd.search != nil {
+			cmd.ActualCost = p.Cost.ActualCost
+		}
 		if err := attachCentralUsage(ctx, cmd); err != nil {
 			return false, err
 		}
@@ -7659,6 +7672,10 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 	result, err := repo.Apply(billingCtx, cmd)
 	if err != nil {
 		return false, err
+	}
+
+	if usageLog != nil && cmd.WebSearchRequests > 0 {
+		usageLog.ActualCost, _ = strconv.ParseFloat(string(cmd.ExactActualCost), 64)
 	}
 
 	if result == nil || !result.Applied {
@@ -8058,6 +8075,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		Account:               account,
 		Subscription:          subscription,
 		UpstreamRequestID:     result.RequestID,
+		search:                result.Usage.search,
 		RequestPayloadHash:    resolveUsageBillingPayloadFingerprint(ctx, input.RequestPayloadHash),
 		IsSubscriptionBill:    isSubscriptionBilling,
 		AccountRateMultiplier: accountRateMultiplier,

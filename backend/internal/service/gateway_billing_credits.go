@@ -27,6 +27,7 @@ type gatewayCreditPricer interface {
 type gatewayCreditPriceCalculator struct{ gateway *GatewayService }
 
 type gatewayCreditPriceSnapshot struct {
+	SearchUnitCredits       bc.Decimal          `json:"web_search_unit_credits,omitempty"`
 	EffectiveGroupID        int64               `json:"effective_group_id,omitempty"`
 	EffectivePlatform       string              `json:"effective_platform,omitempty"`
 	BillingModel            string              `json:"billing_model"`

@@ -51,7 +51,7 @@ func (r *gatewayBillingUsageRepository) ListGatewayBillingUsage(ctx context.Cont
 	rows, err := tx.QueryContext(ctx, `SELECT g.id::text,o.operation_id,g.request_id,
  COALESCE(NULLIF(g.requested_model,''),g.model),COALESCE(g.service_tier,''),
  g.input_tokens,g.output_tokens,g.cache_creation_tokens,g.cache_read_tokens,g.image_count,
- COALESCE(g.media_type,''),g.actual_cost::text,
+ COALESCE(g.media_type,''),g.actual_cost::text,g.web_search_requests,g.web_search_credits::text,
  COALESCE((o.gateway_pricing_snapshot->>'rate_multiplier')::numeric,g.rate_multiplier)::text,
  o.state,g.created_at,CASE WHEN o.state='settled' THEN o.updated_at END`+
 		gatewayBillingUsageFrom+` ORDER BY g.created_at DESC,g.id DESC LIMIT $8 OFFSET $9`, itemsArgs...)
@@ -63,7 +63,7 @@ func (r *gatewayBillingUsageRepository) ListGatewayBillingUsage(ctx context.Cont
 		var confirmedAt sql.NullTime
 		if err = rows.Scan(&item.ID, &item.OperationID, &item.RequestID, &item.Model, &item.ServiceTier,
 			&item.InputTokens, &item.OutputTokens, &item.CacheCreationTokens, &item.CacheReadTokens, &item.ImageCount,
-			&item.MediaType, &item.Credits, &item.RateMultiplier, &item.State, &item.CreatedAt, &confirmedAt); err != nil {
+			&item.MediaType, &item.Credits, &item.WebSearchRequests, &item.WebSearchCredits, &item.RateMultiplier, &item.State, &item.CreatedAt, &confirmedAt); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}

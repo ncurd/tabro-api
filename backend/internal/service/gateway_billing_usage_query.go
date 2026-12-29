@@ -21,6 +21,8 @@ type GatewayBillingUsageQuery struct {
 }
 
 type GatewayBillingUsageItem struct {
+	WebSearchRequests   int        `json:"web_search_requests,omitempty"`
+	WebSearchCredits    bc.Decimal `json:"web_search_credits,omitempty"`
 	ID                  string     `json:"id"`
 	OperationID         string     `json:"operation_id"`
 	RequestID           string     `json:"request_id"`

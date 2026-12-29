@@ -198,3 +198,23 @@ deployment:
 ## 验证入口
 
 Go 定向单元/race 测试覆盖 client/token、一次性 dispatch、WS 多轮、media 恢复、精确 meters、模式隔离和内部部署路由。真实 PostgreSQL 用 `billing_integration` tag；连接必须指向显式隔离测试库 `billing_center_test`，测试只创建/删除自己的 schema。另 `billing_auth_integration` tag 读取短期 HTTP fixture 描述文件，联测真实 OpenIddict client_credentials + Kestrel Billing HTTP，fixture 凭据不进入仓库。
+
+## 网页搜索按次结算
+
+先在 Auth 应用对应数据库的 `WebSearchPricing` 迁移并更新 Auth，应用网关迁移 `133_gateway_web_search_usage.sql`，再更新网关和 Agent。由平台管理员（`superAdmin`）在智能体「设置 → 平台计费」（`/settings/billing`）确认单价。Auth 从共享数据库读取最新价格。旧的 `OpenIddict__Tabro__Billing__WebSearchUnitCredits` 只在第一次页面保存前提供初始值，之后调价无需重启网关或 Auth。
+
+此单价的单位是积分/次，支持最多 8 位整数和 10 位小数。显式 `0` 免费。网关使用 `tabro-api-gateway` 的 `billing.read` 权限请求 Auth 的 `GET /internal/billing/v1/web-search/price`，首次准入时锁定请求单价。缺失、格式错误或服务不可用时拒绝新的收费搜索，正在结算的操作沿用已保存的单价。
+
+### 独立搜索工具
+
+在网关与 Agent Control Plane 注入同一把专用 `TABRO_WEB_SEARCH_BILLING_KEY`，使用至少 32 个随机可见 ASCII 字符。禁止复用登录、producer 和内部 API 凭据。只将以下两个接口开放给控制面，反向代理不得记录 `Authorization` 或 `X-Tabro-Search-Key`。现有中心路由或 OIDC 计费必须已生效。
+
+1. 控制面请求 `POST /v1/billing/web-search/dispatch`，携带专用密钥头 `X-Tabro-Search-Key`、受委托的 `llm.invoke` Bearer 和 `operation_id`、`payload_hash`。网关从已验证身份取得应用、用户及租户，向 Auth 预占一次费用。只有首次返回 `dispatched` 才允许执行。余额或额度不足返回 402，重放冲突返回 409。
+2. 控制面请求 `POST /v1/billing/web-search/complete`，携带专用密钥头和原 `operation_id`、`origin_app_id`、`success`、`provider`。成功时将一次费用和结算事件写入同一数据库事务，失败时提供空服务商并释放预占。确认结果可安全重送。待结算和待释放状态分别在 Auth 确认后变为 `settled` 和 `released`。
+3. 操作 ID 使用 `tabro-search-v1-tool-` 加 64 位小写十六进制摘要。网关校验独立工具的价格快照与原始预占身份。接口不接受客户端价格、搜索次数或模型原生搜索的结算指令。
+
+### 模型原生搜索
+
+仅在中心计费、上游协议匹配且目录中有模型价格时启用。GPT Responses 的 `web_search` 要求 `max_tool_calls` 为 1 到 5，Claude Messages 的 `web_search_20250305` 要求 `max_uses` 为 1 到 5。Qwen4 Max、Kimi K3 Responses 要求 `actual_usage`，单次计量保护上限为 100。请检查 Kimi K3 的模型价格。原生搜索依据当前请求的上游完成回执计次，忽略声明、历史记录和重复的流式事件。无法确认用量时保留待核对状态。
+
+模型总积分等于原有倍率换算后的模型积分加上实际搜索次数乘 Auth 单价。搜索费不受任何模型倍率影响。每个模型请求只向 Auth 提交一次 `gateway:credits` 的 `credit_amount`，Agent 不得另报独立工具费用。查询 `GET /v1/billing/usage` 时，`web_search_requests` 和 `web_search_credits` 是用量明细，`credits` 已包含该费用。请勿重复相加。

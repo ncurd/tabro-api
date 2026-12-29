@@ -15,6 +15,12 @@ var ErrUsageBillingRequestConflict = errors.New("usage billing request fingerpri
 
 // UsageBillingCommand describes one billable request that must be applied at most once.
 type UsageBillingCommand struct {
+	search            *searchReceipt
+	WebSearchRequests int
+	WebSearchCredits  bc.Decimal
+	// ExactActualCost preserves a combined credit amount across SQL and Auth.
+	// ActualCost stays the model amount so replay never adds the same fee twice.
+	ExactActualCost bc.Decimal
 	// CentralEvent is committed atomically with provider effects and evidence.
 	CentralEvent *bc.Event
 	// ExactUsage carries validated non-token meters for durable media settlement.

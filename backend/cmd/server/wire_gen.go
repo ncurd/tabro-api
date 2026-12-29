@@ -234,6 +234,12 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	gatewayHandler := handler.NewGatewayHandler(gatewayService, geminiMessagesCompatService, antigravityGatewayService, userService, concurrencyService, billingCacheService, usageService, apiKeyService, usageRecordWorkerPool, errorPassthroughService, userMessageQueueService, configConfig, settingService)
 	gatewayBillingUsageRepository := repository.NewGatewayBillingUsageRepository(db)
 	gatewayBillingUsageHandler := handler.NewGatewayBillingUsageHandler(gatewayBillingUsageRepository, configConfig, apiKeyService, settingService)
+	gatewayBillingRepository := repository.ProvideGatewayBillingRepository(db, configConfig)
+	gatewayBillingCoordinator, err := service.ProvideGatewayBillingCoordinatorWithModelPolicies(configConfig, gatewayBillingRepository, pricingService, gatewayService, settingService, adminModelPolicyService)
+	if err != nil {
+		return nil, err
+	}
+	gatewayWebSearchHandler := handler.NewGatewayWebSearchHandler(configConfig, gatewayBillingCoordinator)
 	openAIGatewayHandler := handler.NewOpenAIGatewayHandler(openAIGatewayService, concurrencyService, billingCacheService, apiKeyService, usageRecordWorkerPool, errorPassthroughService, configConfig)
 	mediaGenerationJobRepository := repository.NewMediaGenerationJobRepository(client)
 	mediaBillingService := service.ProvideMediaBillingServiceWithModelPolicies(channelService, usageBillingRepository, usageLogRepository, billingCacheService, userGroupRateRepository, apiKeyService, configConfig, adminModelPolicyService)
@@ -245,14 +251,9 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	paymentWebhookHandler := handler.NewPaymentWebhookHandler(paymentService, registry)
 	idempotencyCoordinator := service.ProvideIdempotencyCoordinator(idempotencyRepository, configConfig)
 	idempotencyCleanupService := service.ProvideIdempotencyCleanupService(idempotencyRepository, configConfig)
-	handlers := handler.ProvideHandlers(authHandler, userHandler, apiKeyHandler, usageHandler, redeemHandler, subscriptionHandler, announcementHandler, modelPricingHandler, adminHandlers, gatewayHandler, gatewayBillingUsageHandler, openAIGatewayHandler, mediaGenerationHandler, handlerSettingHandler, totpHandler, handlerPaymentHandler, paymentWebhookHandler, idempotencyCoordinator, idempotencyCleanupService)
+	handlers := handler.ProvideHandlers(authHandler, userHandler, apiKeyHandler, usageHandler, redeemHandler, subscriptionHandler, announcementHandler, modelPricingHandler, adminHandlers, gatewayHandler, gatewayBillingUsageHandler, gatewayWebSearchHandler, openAIGatewayHandler, mediaGenerationHandler, handlerSettingHandler, totpHandler, handlerPaymentHandler, paymentWebhookHandler, idempotencyCoordinator, idempotencyCleanupService)
 	jwtAuthMiddleware := middleware.NewJWTAuthMiddleware(authService, userService, settingService)
 	adminAuthMiddleware := middleware.NewAdminAuthMiddleware(authService, userService, settingService)
-	gatewayBillingRepository := repository.ProvideGatewayBillingRepository(db, configConfig)
-	gatewayBillingCoordinator, err := service.ProvideGatewayBillingCoordinatorWithModelPolicies(configConfig, gatewayBillingRepository, pricingService, gatewayService, settingService, adminModelPolicyService)
-	if err != nil {
-		return nil, err
-	}
 	apiKeyAuthMiddleware := middleware.ProvideGatewayAuthMiddleware(apiKeyService, subscriptionService, authService, configConfig, gatewayBillingCoordinator, adminModelPolicyService)
 	engine := server.ProvideRouter(configConfig, handlers, jwtAuthMiddleware, adminAuthMiddleware, apiKeyAuthMiddleware, authService, apiKeyService, subscriptionService, opsService, settingService, redisClient)
 	httpServer := server.ProvideHTTPServer(configConfig, engine)
