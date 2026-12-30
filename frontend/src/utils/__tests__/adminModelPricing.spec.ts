@@ -6,6 +6,46 @@ const model: AdminModelPolicy = { model: 'test', platforms: ['openai'], has_prov
   pricing: null, default_pricing: { billing_mode: 'token', price_unit: 'million_tokens', input_price_per_million: 2.5, output_price_per_million: 10 }, channel_override: false }
 
 describe('administrator model price form', () => {
+  it('keeps directional video prices separate from legacy defaults and unsupported models', () => {
+    const formFor = (id: string) => createModelPriceForm({ ...model, model: id, default_pricing: null })
+    for (const id of ['happywan-prime-us', 'wan2.7-i2v', 'video-alias']) {
+      const form = formFor(id)
+      form.billing_mode = 'video'
+      form.price_unit = 'video_io_second'
+      expect(buildModelPrice(form).error).toBe('invalidUnit')
+    }
+    for (const id of ['happywan', 'wan3.0-video']) {
+      const form = formFor(id)
+      form.price_unit = 'video_io_second'
+      form.unit_price = 42
+      expect(buildModelPrice(form).error).toBe('requiredVideoIOPrice')
+      form.video_io_prices[1].unit_price = '6.6'
+      expect(buildModelPrice(form).error).toBe('requiredVideoIOPrice')
+      form.video_io_prices[1].input_unit_price = 0
+      expect(buildModelPrice(form).price).toEqual({ billing_mode: 'video', price_unit: 'video_io_second',
+        resolution_prices: [{ resolution: '720P', input_unit_price: 0, unit_price: 6.6 }] })
+      form.price_unit = 'second'
+      expect(buildModelPrice(form).price).toEqual({ billing_mode: 'video', price_unit: 'second', unit_price: 42 })
+    }
+  })
+
+  it('requires a complete Wan Prime fallback rate and validates it against both directions', () => {
+    const tier = { resolution: '480P', unit_price: 5, input_unit_price: 4, fallback_unit_price: 3.3 }
+    const form = createModelPriceForm({ ...model, model: 'wan3.0-video-prime', pricing: {
+      billing_mode: 'video', price_unit: 'video_io_second', resolution_prices: [tier]
+    } })
+    expect(buildModelPrice(form).price?.resolution_prices).toEqual([tier])
+    const rate = form.video_io_prices[0]
+    rate.fallback_unit_price = ''
+    expect(buildModelPrice(form).error).toBe('requiredVideoIOPrice')
+    rate.fallback_unit_price = -1
+    expect(buildModelPrice(form).error).toBe('invalidPrice')
+    rate.fallback_unit_price = 4.1
+    expect(buildModelPrice(form).error).toBe('invalidFallbackPrice')
+    rate.fallback_unit_price = 0
+    expect(buildModelPrice(form).price?.resolution_prices?.[0].fallback_unit_price).toBe(0)
+  })
+
   it('round-trips credit pricing, all cache fields and the off-peak schedule', () => {
     const pricing = {
       billing_mode: 'token', price_unit: 'million_tokens', currency: 'credits',

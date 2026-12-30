@@ -404,6 +404,13 @@ func (s *GatewayBillingCoordinator) prepareWithQuote(ctx context.Context, route 
 			if isBillingTextPath(path) {
 				priceCtx = withAliyunPricingOptions(priceCtx, aliyunPricingForRequest(body))
 			}
+			if quoteReq.MaximumUsage["video_seconds"] != "" {
+				var video VideoGenerationRequest
+				if json.Unmarshal(body, &video) != nil {
+					return nil, bc.ErrConflict
+				}
+				priceCtx = context.WithValue(priceCtx, videoOptionsKey{}, video.billingOptions())
+			}
 			var priceErr error
 			maximum, pricingSnapshot, priceErr = s.creditPricer.MaximumCredit(priceCtx, apiKey, path, quoteReq)
 			if priceErr != nil {

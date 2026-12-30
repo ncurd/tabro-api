@@ -93,10 +93,10 @@
       </div>
     </section>
 
-    <BaseDialog :show="!!editing && authStore.isAdmin" :title="text('editPrice')" :width="form.token_tiers.length ? 'wide' : 'normal'" :close-on-escape="!pendingModel" @close="closeEditor">
+    <BaseDialog :show="!!editing && authStore.isAdmin" :title="text('editPrice')" :width="form.token_tiers.length || form.price_unit === 'video_io_second' ? 'wide' : 'normal'" :close-on-escape="!pendingModel" @close="closeEditor">
       <form v-if="editing" id="model-price-form" class="space-y-4" @submit.prevent="savePrice">
         <p class="break-all font-medium">{{ editing.model }}</p>
-        <p class="text-sm text-gray-500">{{ text(form.billing_mode === 'duration' ? 'durationPriceHint' : form.billing_mode === 'video' ? 'videoPriceHint' : 'manualPriceHint', { currency: currencyLabel(form.currency) }) }}</p>
+        <p class="text-sm text-gray-500">{{ text(priceHint(), { currency: currencyLabel(form.currency) }) }}</p>
         <p v-if="editing.channel_override" class="text-sm text-amber-700 dark:text-amber-400">{{ text('channelOverrideHint') }}</p>
         <p v-if="formError" class="text-sm text-red-700 dark:text-red-300" role="alert">{{ formError }}</p>
         <div class="grid gap-3 sm:grid-cols-3">
@@ -107,7 +107,7 @@
           </label>
           <label class="block"><span class="input-label">{{ text('priceUnit') }}</span>
             <select v-model="form.price_unit" class="input" :disabled="!!pendingModel" data-field="price_unit">
-              <option v-for="unit in unitsForMode(form.billing_mode)" :key="unit" :value="unit">{{ text(`units.${unit}`) }}</option>
+              <option v-for="unit in unitsForMode(form.billing_mode, form.video_io_prices.length > 0)" :key="unit" :value="unit">{{ text(`units.${unit}`) }}</option>
             </select>
           </label>
           <label class="block"><span class="input-label">{{ text('currency') }}</span>
@@ -118,6 +118,7 @@
           </label>
         </div>
         <p v-if="form.currency !== (effectiveModelPrice(editing)?.currency ?? 'usd')" class="text-sm text-amber-700 dark:text-amber-400">{{ text('currencyChanged') }}</p>
+        <p v-if="effectiveModelPrice(editing)?.price_unit === 'video_io_second' && form.price_unit !== 'video_io_second'" class="text-sm text-amber-700 dark:text-amber-400">{{ text('videoIOChanged') }}</p>
         <template v-if="form.billing_mode === 'token'">
           <p v-if="form.off_peak_multiplier != null" class="text-sm text-gray-500">{{ offPeakLabel(form.off_peak_multiplier) }}</p>
           <p v-if="form.token_tiers.length" class="text-sm text-gray-500">{{ text('tierHint') }}</p>
@@ -137,6 +138,15 @@
           <label v-for="field in durationPriceFields" :key="field" class="block"><span class="input-label">{{ text(field) }}</span>
             <input v-model="form[field]" class="input" type="number" min="0" step="any" :data-field="field" :disabled="!!pendingModel" />
           </label>
+        </template>
+        <template v-else-if="form.price_unit === 'video_io_second'">
+          <fieldset v-for="tier in form.video_io_prices" :key="tier.resolution" class="grid gap-3 sm:grid-cols-3">
+            <legend class="mb-2 font-medium">{{ tier.resolution }}</legend>
+            <label v-for="field in videoRateFields(tier)" :key="field" class="block">
+              <span class="input-label">{{ text(videoRateLabel(tier, field)) }}</span>
+              <input v-model="tier[field]" class="input" type="number" min="0" step="any" :data-field="`${field}_${tier.resolution}`" :disabled="!!pendingModel" />
+            </label>
+          </fieldset>
         </template>
         <template v-else-if="form.billing_mode === 'video'">
           <label class="block"><span class="input-label">{{ text('videoDefaultPrice', { currency: currencyLabel(form.currency) }) }}</span>
@@ -190,6 +200,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { useAuthStore } from '@/stores/auth'
 import { adminModelsAPI, type AdminModelPolicy, type AdminModelPrice, type AdminTokenRates, type ModelBillingMode } from '@/api/admin/models'
 import { buildModelPrice, createModelPriceForm, durationPriceFields, effectiveModelPrice, tokenPriceFields, unitsForMode } from '@/utils/adminModelPricing'
+import { videoRateFields, videoRateLabel } from '@/utils/videoPricing'
 
 const { t } = useI18n()
 const text = (key: string, params: Record<string, string> = {}) => t(`modelManagement.${key}`, params)
@@ -267,8 +278,16 @@ async function toggleModel(model: AdminModelPolicy) {
 function openEditor(model: AdminModelPolicy) { editing.value = model; formError.value = ''; Object.assign(form, createModelPriceForm(model)) }
 function closeEditor() { if (!pendingModel.value) editing.value = null }
 function closeReset() { if (!pendingModel.value) { resetting.value = null; resetError.value = '' } }
+function priceHint() {
+  if (form.price_unit === 'video_io_second') return 'videoIOPriceHint'
+  if (form.billing_mode === 'video') return 'videoPriceHint'
+  if (form.billing_mode === 'duration') return 'durationPriceHint'
+  return 'manualPriceHint'
+}
 function modeChanged() {
-  form.price_unit = unitsForMode(form.billing_mode)[0]
+  const original = editing.value && effectiveModelPrice(editing.value)
+  form.price_unit = form.billing_mode === 'video' && original?.price_unit === 'video_io_second'
+    ? 'video_io_second' : unitsForMode(form.billing_mode)[0]
   // A video default must not become a hidden price for tiered images.
   if (form.billing_mode === 'image' && form.image_resolution_prices.length && editing.value) {
     form.unit_price = effectiveModelPrice(editing.value)?.unit_price ?? ''
@@ -316,6 +335,12 @@ function priceLines(price: AdminModelPrice | null): string[] {
   const withUnit = (value: number) => `${formatted(value)} / ${text(`units.${price.price_unit}`)}`
   if (price.billing_mode === 'duration') {
     return durationPriceFields.map(field => `${text(field)}: ${price[field] == null ? text('unpriced') : formatted(price[field]!)}`)
+  }
+  if (price.price_unit === 'video_io_second') {
+    return (price.resolution_prices ?? []).map(tier => {
+      const prices = videoRateFields(tier).map(field => `${text(videoRateLabel(tier, field))} ${amount(tier[field]!)}`)
+      return `${tier.resolution} · ${prices.join(' · ')} ${currencyLabel(price.currency)} / ${text('units.second')}`
+    })
   }
   if (price.billing_mode === 'video' || (price.billing_mode === 'image' && price.resolution_prices?.length)) {
     const lines = price.unit_price == null ? [] : [`${text('videoDefault')}: ${withUnit(price.unit_price)}`]

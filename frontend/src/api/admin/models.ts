@@ -1,7 +1,8 @@
 import { apiClient } from '../client'
+import type { VideoTierRates } from '@/utils/videoPricing'
 
 export type ModelBillingMode = 'token' | 'duration' | 'per_request' | 'image' | 'audio' | 'video'
-export type ModelPriceUnit = 'million_tokens' | 'second' | 'character' | 'image' | 'request'
+export type ModelPriceUnit = 'million_tokens' | 'second' | 'video_io_second' | 'character' | 'image' | 'request'
 
 export interface AdminTokenRates {
   input_price_per_million?: number
@@ -29,7 +30,7 @@ export interface AdminModelPrice extends AdminTokenRates {
   output_audio_price_per_second?: number
   output_video_price_per_second?: number
   unit_price?: number
-  resolution_prices?: { resolution: string; unit_price: number }[]
+  resolution_prices?: Array<VideoTierRates & { resolution: string }>
 }
 
 export interface AdminModelPolicy {

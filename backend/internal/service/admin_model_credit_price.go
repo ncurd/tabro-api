@@ -111,7 +111,13 @@ func (p AdminModelPrice) runtimePricing(ctx context.Context, model string) (*Cha
 		OutputVideoPricePerSecond: multiplyPrice(p.OutputVideoPricePerSecond, factor),
 	}
 	for _, tier := range p.ResolutionPrices {
-		result.Intervals = append(result.Intervals, PricingInterval{TierLabel: normalizeMediaBillingTier(tier.Resolution), PerRequestPrice: multiplyPrice(tier.UnitPrice, factor)})
+		result.Intervals = append(result.Intervals, PricingInterval{
+			TierLabel:         normalizeMediaBillingTier(tier.Resolution),
+			PerRequestPrice:   multiplyPrice(tier.UnitPrice, factor),
+			InputUnitPrice:    multiplyPrice(tier.InputUnitPrice, factor),
+			HDRUnitPrice:      multiplyPrice(tier.HDRUnitPrice, factor),
+			FallbackUnitPrice: multiplyPrice(tier.FallbackUnitPrice, factor),
+		})
 	}
 	if p.BillingMode != BillingModeToken {
 		return result, nil

@@ -113,9 +113,13 @@ type PricingInterval struct {
 	CacheWritePrice *float64 // token 模式：缓存写入价
 	CacheReadPrice  *float64 // token 模式：缓存读取价
 	PerRequestPrice *float64 // 按次/图片模式：每次请求价格
-	SortOrder       int
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// For video_io_second, PerRequestPrice is the standard output price.
+	InputUnitPrice    *float64 `json:"input_unit_price,omitempty"`
+	HDRUnitPrice      *float64 `json:"hdr_unit_price,omitempty"`
+	FallbackUnitPrice *float64 `json:"fallback_unit_price,omitempty"`
+	SortOrder         int
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // IsActive 判断渠道是否启用

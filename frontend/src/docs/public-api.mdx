@@ -105,6 +105,7 @@ Authorization: Bearer <user_model_access_token>
 | `token_tiers[]` | 输入量包括缓存，满足 `above_input_tokens < 输入量 <= up_to_input_tokens` 时整次用该档，省略上限表示无上界。未匹配时看顶层价格。 |
 | `pricing_period` | 适用时返回 `peak` 或 `off_peak`。查询时段的折扣已经体现在单价中，实际结算按响应完成时刻。 |
 | `image`、`video`、`audio`、`per_request` | 按 `price_unit` 展示 `unit_price`，单位分别可为 `image` 张、`second` 秒、`character` 计费字符、`request` 次。按分辨率计费时展示 `tiers[].label` 与 `tiers[].unit_price`，可只有档位。 |
+| `video` + `video_io_second` | 按 `tiers[].label` 选择分辨率，`input_unit_price` 和 `unit_price` 分别为视频输入和输出的每秒积分价。特定档位还会返回 HDR 输出价 `hdr_unit_price` 或降级后的输入和输出统一价 `fallback_unit_price`。 |
 | `duration` | 按适用方向展示 `input_audio_price_per_second`、`output_audio_price_per_second`、`output_video_price_per_second` 每秒价格。 |
 
 缺价或缺失字段不代表免费，显式数值 0 才表示该项免费。小额单价应保留足够的小数位。切换账号、应用或工作区时清除旧展示并重新查询。
@@ -439,7 +440,7 @@ streaming，采用 `run-task` → 二进制音频 → `finish-task` 协议。先
 
 ### HappyWan 视频生成
 
-管理员在 `dashscope` 分组添加 API Key 账号。将 `base_url` 设为业务空间根地址，例如 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`，不要附加 `/api/v1`。请使用同地域的模型和百炼 API Key。共享域名 `dashscope.aliyuncs.com` 无法调用 HappyWan。已有白名单的账号需加入所用型号，正常计费模式下还需为各型号配置视频价格。
+管理员在 `dashscope` 分组添加 API Key 账号。将 `base_url` 设为业务空间根地址，例如 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`，不要附加 `/api/v1`。请使用同地域的模型和百炼 API Key。共享域名 `dashscope.aliyuncs.com` 无法调用 HappyWan。已有白名单的账号需加入所用型号，正常计费模式下请在“模型管理”中检查对应型号的基础价和渠道覆盖价。
 
 下面的请求生成一段 5 秒视频。客户端只需提供 Tabro 网关 Key，网关会把顶层字段转换为百炼的异步请求。
 
@@ -487,7 +488,7 @@ curl https://<host>/v1/videos/generations \
 }
 ```
 
-中心计费使用智能时长时，请使用上表中的官方 ID，以便网关在账号映射前按 45 秒上限计算用量。按秒结算时 Tabro 只计实际输出时长 `usage.output_video_duration`，支持小数秒。阿里云的 `usage.duration` 还包含参考视频时长。配置 4K 分档单价时使用 `4K`，网关会将上游的 `SR=2160` 对应到该档。完整上游限制见[阿里云 HappyWan API 参考](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)。
+中心计费使用智能时长时，请使用上表中的官方 ID，以便网关在账号映射前按 45 秒上限计算用量。按 `second` 结算时只计实际输出时长，按 `video_io_second` 结算时还会计入参考视频时长。配置 4K 分档单价时使用 `4K`，网关会将上游的 `SR=2160` 对应到该档。完整上游限制见[阿里云 HappyWan API 参考](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)。
 
 ### Wan 3.0 接入与支持范围
 
@@ -787,11 +788,17 @@ Wan 3.0 中心计费请求使用 `duration=-1` 会在创建前被拒绝。HappyW
 
 ### 视频与 Qwen 音频计费
 
-在后台“渠道”中关联媒体分组，为各型号分别添加定价。选择“视频（按秒）”后，可填写默认单价，或分别添加 `480P`、`720P`、`1080P` 的每秒单价。`happywan-prime` 还可设置 `4K` 单价。选择“按次”时，每个成功任务收取一次费用。填写 `0` 表示明确免费，留空表示没有配置。平台不自动套用阿里云官方费率。正常计费模式下，无匹配价格时网关会在调用上游前拒绝请求。
+管理员可以在“模型管理”中调整各型号的手动基础价。渠道中配置的价格优先。没有匹配价格时，正常计费模式会在调用上游前拒绝请求。填写 `0` 表示明确免费，留空表示没有配置。
 
-按秒定价时，视频余额费用 = 实际计量秒数 × 对应分辨率每秒单价 × 有效分组倍率（用户专属倍率优先）；按次定价时，余额费用 = 每任务单价 × 有效分组倍率。订阅额度沿用现有账本规则，消耗未乘用户倍率的基础费用。支持小数秒，不使用客户端请求的 `duration` 估算费用。任务创建时保存定价和倍率，后续修改价格不会影响已创建任务。任务失败或取消不扣费；成功且满足所用计费模式的结算条件时，通过统一账本结算余额/订阅额度、API Key 配额及账号额度。重复查询和后台重试不会重复扣款。
+- **输入和输出分别按秒**（`video_io_second`）适用于北京的 `happywan`、`happywan-prime`、`wan3.0-video` 和 `wan3.0-video-prime`。每个可用分辨率都需配齐该档价格。按上游返回的实际分辨率选择档位，基础费用 = `usage.input_video_duration` × 输入单价 + `usage.output_video_duration` × 输出单价。无参考视频时只计输出。
+  - `happywan-prime` 的 4K 输出按 `usage.dynamic_range` 选择 SDR 或 HDR 单价。输入价相同。
+  - `wan3.0-video-prime` 按 `usage.served_model` 计价。若上游降级为 `wan3.0-video`，输入和输出都使用相应分辨率的降级价。
+- **按秒**（`second`）使用实际计量秒数 × 对应分辨率每秒单价。分辨率未配置时沿用默认单价。HappyWan 和 Wan 3.0 优先读取 `usage.output_video_duration`。缺少该字段时，HappyWan 等待用量补齐，Wan 3.0 回退到可能包含参考视频时长的 `usage.duration`。
+- **按次**（`request`）每个成功任务收取一次费用。
 
-**视频用量与阿里云账单**  Tabro 按秒定价时读取 `usage.output_video_duration` 作为输出秒数。如果上游缺少该字段，HappyWan 等待用量补齐，Wan 3.0 回退到 `usage.duration`。后者可能包含参考视频时长。阿里云供方账单按输入与输出视频的合计秒数计费，实际价格还受型号、地域、币种和活动影响。参见 [Wan 原生用量字段](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)、[HappyWan 原生用量字段](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)和[阿里云供方计费规则](https://help.aliyun.com/zh/model-studio/model-pricing)。
+视频余额费用 = 基础费用 × 有效倍率，用户专属倍率优先于分组倍率。订阅额度沿用现有账本规则，消耗未乘用户倍率的基础费用。平台支持小数秒，按实际用量结算。任务创建时保存定价和倍率，后续修改价格不会影响已创建任务。任务失败或取消不扣费。成功且满足所用计费模式的结算条件时，通过统一账本结算余额或订阅额度、API Key 配额及账号额度。重复查询和后台重试不会重复扣款。
+
+参见 [Wan 原生用量字段](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)、[HappyWan 原生用量字段](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)和[阿里云供方计费规则](https://help.aliyun.com/zh/model-studio/model-pricing)。
 
 部署时需包含数据库迁移 `117_media_generation_billing.sql`，新增持久化账单快照和后台重试字段。后台会自动轮询并结算已保存上游任务 ID 的任务，客户端不查询也会处理。若上游已接单但本地持续无法保存任务 ID，服务只重试数据库写入，不重复提交付费请求；管理员可依据日志中的本地任务 ID 与上游任务 ID 恢复。按秒模式缺少实际时长或结算暂时失败时保留待结算状态并重试，不静默按零元处理。结果中的 `billing_status` 区分 `pending`、`settled`、`not_due`、`unpriced`；旧任务及简易模式没有价格快照时使用 `unpriced`。
 

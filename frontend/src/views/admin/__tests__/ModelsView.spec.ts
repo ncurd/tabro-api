@@ -65,6 +65,38 @@ beforeEach(() => {
 afterEach(() => { wrappers.forEach(wrapper => wrapper.unmount()); wrappers = []; vi.useRealTimers() })
 
 describe('administrator model management', () => {
+  it('edits HappyWan Prime directional prices without losing tiers, HDR, or the original price unit', async () => {
+    const id = 'happywan-prime'
+    const tiers = [
+      { resolution: '720P', input_unit_price: 5.94, unit_price: 9.9 },
+      { resolution: '4K', input_unit_price: 21.78, unit_price: 36.3, hdr_unit_price: 41.8 }
+    ]
+    serverModels[0] = { ...serverModels[0], model: id, platforms: ['dashscope'], source: 'manual',
+      pricing: { billing_mode: 'video', price_unit: 'video_io_second', currency: 'credits', resolution_prices: tiers } }
+    const wrapper = render()
+    await flushPromises()
+    expect(row(wrapper, id).text()).toContain('4K · 参考视频输入 21.78 · SDR 输出 36.3 · HDR 输出 41.8 积分 / 秒')
+    await row(wrapper, id).get('button[aria-label="调整 happywan-prime 的价格"]').trigger('click')
+    expect(wrapper.find('[data-field="unit_price"]').exists()).toBe(false)
+    expect(wrapper.find('[data-field="hdr_unit_price_720P"]').exists()).toBe(false)
+    await wrapper.get('[data-field="input_unit_price_720P"]').setValue('6')
+    await wrapper.get('[data-field="billing_mode"]').setValue('per_request')
+    expect(wrapper.text()).toContain('保存后将替换原有的输入和输出分档价格')
+    await wrapper.get('[data-field="billing_mode"]').setValue('video')
+    expect((wrapper.get('[data-field="price_unit"]').element as HTMLSelectElement).value).toBe('video_io_second')
+    await wrapper.get('[data-field="hdr_unit_price_4K"]').setValue('')
+    await wrapper.get('form').trigger('submit')
+    expect(update).not.toHaveBeenCalled()
+    await wrapper.get('[data-field="hdr_unit_price_4K"]').setValue('42')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith({ model: id, enabled: true, pricing: {
+      billing_mode: 'video', price_unit: 'video_io_second', currency: 'credits',
+      resolution_prices: [{ ...tiers[0], input_unit_price: 6 }, { ...tiers[1], hdr_unit_price: 42 }]
+    } })
+    expect(row(wrapper, id).text()).toContain('HDR 输出 42 积分 / 秒')
+  })
+
   it('renders credit tiers and preserves advanced rates when editing a single tier', async () => {
     const tier = { above_input_tokens: 32000, input_price_per_million: 22, output_price_per_million: 44,
       cache_write_price_per_million: 27.5, cache_read_price_per_million: 2.2, explicit_cache_read_price_per_million: 1.1,

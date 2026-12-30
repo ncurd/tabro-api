@@ -30,6 +30,8 @@ func automaticVideoDurationBound(model string) int {
 	switch {
 	case IsHappyWanModel(model):
 		return happyWanMaxDuration
+	case model == "wan3.0-video" || model == "wan3.0-video-prime":
+		return 30
 	case strings.HasPrefix(model, "doubao-seedance-2-0"):
 		return 15
 	default:

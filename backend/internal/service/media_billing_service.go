@@ -39,10 +39,12 @@ func NewMediaBillingService(pricing *ChannelService, ledger UsageBillingReposito
 }
 
 type MediaPriceSnapshot struct {
-	Mode    BillingMode        `json:"mode"`
-	Unit    string             `json:"unit,omitempty"`
-	Default *float64           `json:"default,omitempty"`
-	Tiers   map[string]float64 `json:"tiers,omitempty"`
+	Mode         BillingMode             `json:"mode"`
+	Unit         string                  `json:"unit,omitempty"`
+	Default      *float64                `json:"default,omitempty"`
+	Tiers        map[string]float64      `json:"tiers,omitempty"`
+	VideoRates   map[string]videoIORates `json:"video_rates,omitempty"`
+	VideoOptions *videoBillingOptions    `json:"video_options,omitempty"`
 }
 
 // Only prices and verified billing identity are persisted; never credentials or input media.
@@ -117,6 +119,20 @@ func (s *MediaBillingService) Prepare(ctx context.Context, meta MediaRequestMeta
 	}
 	if _, err = price.UnitPrice(pricedTier); err != nil {
 		return nil, fmt.Errorf("%w for model %s resolution %s", ErrMediaPricingNotConfigured, billingModel, tier)
+	}
+	if price.Unit == mediaUnitVideoIOSecond {
+		var req VideoGenerationRequest
+		if account.Platform != PlatformDashScope || !strings.EqualFold(billingModel, upstreamModel) || json.Unmarshal(meta.RequestJSON, &req) != nil {
+			return nil, fmt.Errorf("%w: video I/O pricing requires the exact DashScope upstream model and request", ErrMediaPricingNotConfigured)
+		}
+		options := req.billingOptions()
+		if creditSnapshot != nil && (price.VideoOptions == nil || *price.VideoOptions != options) || (bc.IsCentral(ctx) && creditSnapshot == nil) {
+			return nil, fmt.Errorf("%w: video options differ from the frozen quote", ErrMediaBillingUnavailable)
+		}
+		price.VideoOptions = &options
+		if _, _, _, err = price.videoRates(billingModel, pricedTier); err != nil {
+			return nil, err
+		}
 	}
 	if price.Unit == mediaUnitOutputAudioSecond {
 		if execution := bc.ExecutionFromContext(ctx); execution != nil && execution.Mode == "central" {
@@ -214,6 +230,13 @@ func snapshotMediaPrice(pricing *ChannelModelPricing, kind string) (*MediaPriceS
 		return nil, fmt.Errorf("%w: billing mode %s cannot price %s", ErrMediaPricingNotConfigured, pricing.BillingMode, kind)
 	}
 	p := &MediaPriceSnapshot{Mode: pricing.BillingMode, Tiers: map[string]float64{}}
+	if pricing.PriceUnit == mediaUnitVideoIOSecond {
+		if kind != MediaJobKindVideoGeneration || pricing.BillingMode != BillingModeVideo || pricing.PerRequestPrice != nil {
+			return nil, ErrMediaPricingNotConfigured
+		}
+		p.Unit = mediaUnitVideoIOSecond
+		p.VideoRates = make(map[string]videoIORates)
+	}
 	if pricing.PerRequestPrice != nil {
 		if !validMediaPrice(*pricing.PerRequestPrice) {
 			return nil, fmt.Errorf("%w: price must be finite and nonnegative", ErrMediaPricingNotConfigured)
@@ -233,6 +256,12 @@ func snapshotMediaPrice(pricing *ChannelModelPricing, kind string) (*MediaPriceS
 			return nil, fmt.Errorf("%w: duplicate media pricing tier %s", ErrMediaPricingNotConfigured, label)
 		}
 		p.Tiers[label] = *iv.PerRequestPrice
+		if p.Unit == mediaUnitVideoIOSecond {
+			p.VideoRates[label] = videoIORates{
+				Input: multiplyPrice(iv.InputUnitPrice, 1), HDR: multiplyPrice(iv.HDRUnitPrice, 1),
+				Fallback: multiplyPrice(iv.FallbackUnitPrice, 1),
+			}
+		}
 	}
 	if p.Default == nil && len(p.Tiers) == 0 {
 		return nil, ErrMediaPricingNotConfigured
@@ -321,9 +350,20 @@ func (s *MediaBillingService) Settle(ctx context.Context, job *MediaGenerationJo
 	if snap.Price.Mode != BillingModePerRequest {
 		total *= units
 	}
+	var video videoCharge
+	if snap.Price.Unit == mediaUnitVideoIOSecond {
+		video, err = snap.Price.videoCharge(job, snap.Model, tier)
+		if err != nil {
+			return err
+		}
+		total = video.inputCost + video.outputCost
+	}
 	actual := total * snap.RateMultiplier
 	accountCost := total * snap.AccountRateMultiplier
-	if snap.AccountPrice != nil {
+	if snap.AccountPrice != nil && snap.AccountPrice.Unit == mediaUnitVideoIOSecond {
+		// ApplyPricingToAccountStats copies the complete customer price.
+		accountCost = total
+	} else if snap.AccountPrice != nil {
 		accountUnits, accountTier, usageErr := mediaBillableUnitsForPrice(job, snap.Kind, *snap.AccountPrice)
 		if usageErr != nil && snap.AccountPrice.Mode != BillingModePerRequest {
 			return usageErr
@@ -357,6 +397,9 @@ func (s *MediaBillingService) Settle(ctx context.Context, job *MediaGenerationJo
 	if snap.Price.Unit == mediaUnitInputAudioSecond {
 		log.InputCost, log.OutputCost = total, 0
 		cmd.InputCost, cmd.OutputCost = total, 0
+	} else if snap.Price.Unit == mediaUnitVideoIOSecond {
+		log.InputCost, log.OutputCost = video.inputCost, video.outputCost
+		cmd.InputCost, cmd.OutputCost = video.inputCost, video.outputCost
 	}
 	if snap.SubscriptionID != nil {
 		cmd.SubscriptionCost = total
@@ -378,6 +421,9 @@ func (s *MediaBillingService) Settle(ctx context.Context, job *MediaGenerationJo
 			return err
 		}
 		cmd.ShadowUsageIncomplete = shadowIncomplete || err != nil
+		if snap.Price.Unit == mediaUnitVideoIOSecond && bc.IsCentral(ctx) {
+			cmd.ExactUsage["input_video_seconds"] = bc.Decimal(video.inputSeconds.String())
+		}
 		if err = attachCentralUsageMeters(ctx, cmd, cmd.ExactUsage); err != nil {
 			return err
 		}

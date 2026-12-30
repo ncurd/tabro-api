@@ -38,6 +38,17 @@ export default {
     "requiredVideoPrice": "Enter a default price or at least one resolution price. Blank prices are not free.",
     "videoDefaultPrice": "Default price ({currency} / second, optional)",
     "videoResolutionPrice": "{resolution} price ({currency} / second, optional)",
+    "videoIOPriceHint": "Set input and output rates in {currency} per second. Complete each resolution or leave it blank to make it unavailable.",
+    "requiredVideoIOPrice": "Enter all rates for at least one resolution.",
+    "invalidFallbackPrice": "The fallback rate must not exceed either the input or output rate.",
+    "videoIOChanged": "Saving will replace the existing input and output rates for each resolution.",
+    "videoRates": {
+      "input_unit_price": "Reference video input",
+      "unit_price": "Generated video output",
+      "sdr": "SDR output",
+      "hdr_unit_price": "HDR output",
+      "fallback_unit_price": "Fallback input and output"
+    },
     "videoDefault": "Default",
     "input_audio_price_per_second": "Audio input / second",
     "output_audio_price_per_second": "Audio output / second",
@@ -86,6 +97,7 @@ export default {
       "per_request": "Per request"
     },
     "units": {
+      "video_io_second": "Input and output seconds",
       "million_tokens": "1M tokens",
       "second": "second",
       "character": "character",

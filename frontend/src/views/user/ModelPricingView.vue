@@ -126,7 +126,15 @@
                     </span>
                   </div>
                   <template v-else>
-                  <div class="flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
+                  <div v-if="model.price_unit === 'video_io_second' && model.pricing_available" class="space-y-1 tabular-nums">
+                    <div v-for="tier in model.tiers" :key="tier.label" class="flex flex-wrap gap-x-4">
+                      <span class="w-14 font-medium">{{ tier.label }}</span>
+                      <span v-for="field in videoRateFields(tier)" :key="field">
+                        {{ t(`modelManagement.${videoRateLabel(tier, field)}`) }} {{ formatUnitPrice(model, tier[field]!) }}
+                      </span>
+                    </div>
+                  </div>
+                  <div v-else class="flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
                     <span v-if="model.unit_price != null">默认：{{ formatUnitPrice(model, model.unit_price) }}</span>
                     <span v-for="(tier, index) in model.tiers ?? []" :key="`${tier.label}-${index}`">
                       {{ formatTierLabel(tier) }}：{{ formatUnitPrice(model, tier.unit_price) }}
@@ -190,6 +198,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { formatCredits } from '@/utils/credits'
 import { formatMultiplier } from '@/utils/formatters'
+import { videoRateFields, videoRateLabel } from '@/utils/videoPricing'
 
 const { t } = useI18n()
 const durationDirections = [
@@ -240,7 +249,7 @@ function hasImageInputPrices(group: AvailableModelPricingGroup): boolean {
 }
 
 function unitLabel(model: AvailableModelPricingModel): string {
-  if (model.billing_mode === 'duration') return t('modelManagement.units.second')
+  if (model.billing_mode === 'duration' || model.price_unit === 'video_io_second') return t('modelManagement.units.second')
   const labels: Record<string, string> = {
     second: '秒', character: '字符', image: '张', request: '次', audio_unit: '音频单位'
   }

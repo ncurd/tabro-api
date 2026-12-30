@@ -39,6 +39,17 @@ export default {
     "requiredVideoPrice": "請至少填寫預設單價或一個解析度單價，留空不代表免費。",
     "videoDefaultPrice": "預設單價（{currency} / 秒，選填）",
     "videoResolutionPrice": "{resolution} 單價（{currency} / 秒，選填）",
+    "videoIOPriceHint": "按解析度分別設定輸入和輸出的每秒價格，單位為{currency}。每個級距請填完整或整組留空。留空的級距將無法使用。",
+    "requiredVideoIOPrice": "請至少設定一種解析度，並填完整該解析度的所有單價。",
+    "invalidFallbackPrice": "降級單價不能高於輸入或輸出單價。",
+    "videoIOChanged": "儲存後將取代原有的輸入和輸出分級價格。",
+    "videoRates": {
+      "input_unit_price": "參考影片輸入",
+      "unit_price": "生成影片輸出",
+      "sdr": "SDR 輸出",
+      "hdr_unit_price": "HDR 輸出",
+      "fallback_unit_price": "降級後輸入和輸出"
+    },
     "videoDefault": "預設",
     "input_audio_price_per_second": "音訊輸入 / 秒",
     "output_audio_price_per_second": "音訊輸出 / 秒",
@@ -87,6 +98,7 @@ export default {
       "per_request": "按次"
     },
     "units": {
+      "video_io_second": "輸入和輸出分別按秒",
       "million_tokens": "百萬 Token",
       "second": "秒",
       "character": "字元",

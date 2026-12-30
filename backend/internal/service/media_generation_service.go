@@ -285,9 +285,10 @@ func (s *MediaGenerationService) CreateVideoJob(ctx context.Context, meta MediaR
 		return nil, &InvalidMediaRequestError{Message: "this video model requires a DashScope account"}
 	}
 	if bc.IsCentral(ctx) && req.Duration == -1 {
-		// Mapping must never increase the automatic duration beyond the quote.
+		// HappyWan and Wan 3.0 have different reference and output limits.
+		// A shorter output bound alone cannot make a cross-family mapping safe.
 		bound := automaticVideoDurationBound(meta.upstreamModel)
-		if bound == 0 || bound > automaticVideoDurationBound(req.Model) {
+		if bound == 0 || bound > automaticVideoDurationBound(req.Model) || IsHappyWanModel(req.Model) != IsHappyWanModel(meta.upstreamModel) {
 			return nil, &InvalidMediaRequestError{Message: "mapped video model has no verified automatic duration bound within the reservation"}
 		}
 	}

@@ -6,10 +6,10 @@
 | --- | ---: | ---: | --- |
 | 文本和多模态对话 | 48 | 120 | 每百万 Token，区分输入和输出 |
 | 图像生成 | 13 | 13 | 每张 |
-| 视频生成 | 12 | 13 | 每秒，按分辨率选档 |
+| 视频生成 | 12 | 17 | 每秒，按分辨率选档，4 款分别计输入和输出 |
 | 语音识别、合成 | 14 | 19 | 每秒或每计费字符 |
 | 音色注册 | 0 | 1 | 每次 |
-| 合计 | **87** | **166** | |
+| 合计 | **87** | **170** | |
 
 按精确 API 模型 ID 去重，不同快照、供应商前缀各计一项。北京的 117 个默认文本 ID 均已定价。另外 3 个旧快照仅供已有授权映射使用。移出默认推荐的 17 个下线或退役 ID 仍保留历史映射，见[下线公告](https://help.aliyun.com/zh/model-studio/model-depreciation)。推荐目录不会授予上游权限，已有账号白名单继续生效。
 
@@ -28,7 +28,13 @@
 
 ## 积分与结算
 
-[迁移 134](../backend/migrations/134_seed_aliyun_beijing_credit_prices.sql)中保留人民币原始单价，数据库用十进制乘以 11，按现有设置键写入带 `currency: "credits"` 的自定义价格。管理端在「模型管理」按 ID 查询或编辑。部署时先升级支持积分和阶梯价的网关及管理端，避免混用旧版读写。迁移不修改账号或渠道，遇到同 ID 的手动价格、停用或重置记录会跳过。以后调价可在管理端修改或增加迁移，已执行的迁移文件应保持不变。
+后端启动时自动执行[迁移 134](../backend/migrations/134_seed_aliyun_beijing_credit_prices.sql)和[迁移 135](../backend/migrations/135_seed_aliyun_beijing_video_io_prices.sql)。脚本保留人民币原始单价，数据库用十进制乘以 11，按模型 ID 写入带 `currency: "credits"` 的自定义价格。两个协议共享相同 ID 的价格。迁移只补缺项，保留已有价格、停用和重置记录，不修改账号或渠道。以后调价可在管理端修改或增加迁移，已执行的迁移文件应保持不变。
+
+1. 使用包含上述迁移的新版后端和配套管理端。旧版无法识别双向视频价格单位 `video_io_second`，升级时避免新旧服务同时读写。
+2. 打开「模型管理」（`/admin/models`），将默认的「有提供方」改为「全部模型」，按 ID 搜索。价格来源为「手动价格」。
+3. 需要修改时点击「调整价格」，确认币种为「积分」。表内已换算，直接输入积分单价。渠道覆盖优先于手动价格，用户或分组倍率仍生效。
+
+170 条包括两种接入方式可选的 166 个不同 ID、3 个历史快照及 1 个音色注册计费 ID。OpenAI 兼容方式覆盖 121 项，DashScope 原生覆盖 82 项，其中 37 项共用。另有美国专属的 `happywan-prime-us` 及[已下线](https://help.aliyun.com/zh/model-studio/model-depreciation)的 `qwen3-tts-vc-2026-01-22` 保留在原有映射中，不写入北京现行价。
 
 | 模型 | 用量或价格档位 | 人民币 | 积分 |
 | --- | --- | ---: | ---: |
@@ -38,6 +44,9 @@
 | deepseek-v4.1-flash-1214 | 忙时输入 / 输出，每百万 Token | 2 / 8 | 22 / 88 |
 | qwen-image-3.0-pro | 1K / 2K 每张 | 0.25 / 0.5 | 2.75 / 5.5 |
 | wan2.7-t2v | 720P / 1080P 每秒 | 0.6 / 1 | 6.6 / 11 |
+| happywan-prime | 720P 输入 / 输出，每秒 | 0.54 / 0.9 | 5.94 / 9.9 |
+| happywan-prime | 4K 输入 / SDR 输出 / HDR 输出，每秒 | 1.98 / 3.3 / 3.8 | 21.78 / 36.3 / 41.8 |
+| wan3.0-video-prime | 720P 正常服务 / 降级服务，每秒 | 0.9 / 0.6 | 9.9 / 6.6 |
 | qwen-audio-3.1-tts-plus | 每万计费字符 | 1.4 | 15.4 |
 | qwen-voice-enrollment | 每次 | 0.01 | 0.11 |
 
@@ -45,6 +54,14 @@
 - 文本的 1K 按 1,000 Token 计算。按含缓存的总输入量选档，整次使用同一档。缓存读取、显式缓存、5 分钟和 1 小时写入、思考输出按各型号配置区分。以 qwen3.7-flash 为例，32,000 Token 用首档，32,001 Token 全部用第二档。
 - 5 款 DeepSeek 按响应完成时刻计费。北京时间工作日周一至周五 09:00–12:00 和 14:00–18:00 为忙时，节假日及周末含调休上班日为闲时，闲时半价。网关按忙时上限预留。日历覆盖[2026 年](https://www.beijing.gov.cn/cs/gncs/zcwj/202603/t20260327_4568275.html)和[2027 年](https://chinajob.mohrss.gov.cn/h5/c/2026-11-09/635850.shtml)，后续年份需同步放假安排。
 - 图片自动尺寸按最高可用价格预留，按实际分辨率结算。语音合成按上游报告的计费字符数计算，每万字符报价先除以 10,000。
+
+### 参考视频计费
+
+`happywan`、`happywan-prime`、`wan3.0-video` 和 `wan3.0-video-prime` 的新预置价按输出分辨率选档。费用为输入秒数 × 输入单价 + 输出秒数 × 输出单价。已配置的单向秒价继续按输出结算。
+
+- [HappyWan](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference) 有参考视频时，输入上限为 45 秒。4K HDR 单独选输出价。例如 4 秒参考视频和 5.5 秒 HDR 输出合计 4 × 21.78 + 5.5 × 41.8 = 317.02 积分。
+- [Wan 3.0](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference) 输入上限 15 秒，输入与输出合计不超过 30 秒。Prime 请求按照 `usage.served_model` 选价格，降级时使用冻结的标准服务价。
+- 结算读取 `usage.input_video_duration` 和 `usage.output_video_duration`。有参考视频但缺少输入时长、缺少输出时长、无法确认 4K 动态范围或 Prime 实际服务模型时，等待补全上游用量，避免重复或错误扣费。
 
 ## 配置两种接入方式
 
@@ -61,4 +78,4 @@
 - 对话统一调用 `POST /v1/chat/completions`。原生分支按[DashScope 文本接口](https://help.aliyun.com/zh/model-studio/qwen-api-via-dashscope)分别转发至 text-generation 或 multimodal-generation，目前接收纯文本消息，支持流式及非流式响应。工具、联网搜索和媒体附件不会在原生分支中转发。模型见[兼容目录](../frontend/src/data/aliyunTextModels.json)及[原生文本目录](../frontend/src/data/aliyunDashScopeTextModels.json)。兼容方式的 MiniMax M3 和 M3.1-Flash 中心计费请求需传 `max_completion_tokens`，M4 默认 131,072。
 - 图片统一调用 `POST /v1/images/generations`。DashScope 共享地址可使用 Qwen Image 2.0、Wan 2.7、Z-Image，专属工作空间另支持 Qwen Image 2.1 和 3.0。启用中心计费时，图片模型使用精确的上游 ID，避免修改计费产品。
 - 语音和视频走 DashScope 账号。3 款 8 kHz 转写需传 8 kHz 单声道 PCM16。Qwen Image 2.1 可用参考图。Qwen Image 3.0 的付费图片输入、Wan 2.7 的参考视频输入暂未开放。参见[语音接口](REALTIME_SPEECH_CN.md)与[公开 API](../frontend/src/docs/public-api.mdx)。
-- 本批只接入可匹配现有调用协议并有可执行计费上限的用法。按 Token 结算的 Qwen-Audio 3.1 ASR Flash 和 TTS Flash、使用另一套实时协议的 qwen3-asr-flash-realtime 暂未接入。HappyWan、Wan 3.0 需要区分输入、输出收费，历史文本型号 `qwen3-max` 及语音复刻合成型号 `qwen3-tts-vc-2026-01-22` 缺少可核实的北京现行单价，保留原价格配置。
+- 本批只接入可匹配现有调用协议并有可执行计费上限的用法。按 Token 结算的 Qwen-Audio 3.1 ASR Flash 和 TTS Flash、使用另一套实时协议的 qwen3-asr-flash-realtime 暂未接入。历史文本型号 `qwen3-max` 已下线，保留原价格配置。

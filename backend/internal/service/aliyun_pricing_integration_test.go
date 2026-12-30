@@ -77,3 +77,59 @@ func TestAliyunBeijingPriceMigration(t *testing.T) {
 	require.NoError(t, tx.QueryRow(`SELECT value FROM settings WHERE key=$1`, adminModelPolicyKey("qwen4-max")).Scan(&preserved))
 	require.JSONEq(t, `{"enabled":false,"model":"qwen4-max","pricing":null}`, preserved)
 }
+
+func TestAliyunBeijingVideoIOPriceMigration(t *testing.T) {
+	db := openBillingTestDB(t)
+	tx, err := db.Begin()
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.Exec("CREATE TEMP TABLE settings (key varchar(100) PRIMARY KEY, value text NOT NULL) ON COMMIT DROP")
+	require.NoError(t, err)
+	script, err := migrations.FS.ReadFile("135_seed_aliyun_beijing_video_io_prices.sql")
+	require.NoError(t, err)
+	res, err := tx.Exec(string(script))
+	require.NoError(t, err)
+	affected, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 4, affected)
+
+	for _, tc := range []struct {
+		id                           string
+		input, output, hdr, fallback []float64
+	}{
+		{"happywan", []float64{3.3, 6.6, 13.2}, []float64{3.3, 6.6, 13.2}, nil, nil},
+		{"happywan-prime", []float64{2.97, 5.94, 11.88, 21.78}, []float64{4.95, 9.9, 19.8, 36.3}, []float64{41.8}, nil},
+		{"wan3.0-video", []float64{3.3, 6.6, 13.2}, []float64{3.3, 6.6, 13.2}, nil, nil},
+		{"wan3.0-video-prime", []float64{4.95, 9.9, 19.8}, []float64{4.95, 9.9, 19.8}, nil, []float64{3.3, 6.6, 13.2}},
+	} {
+		var value string
+		require.NoError(t, tx.QueryRow("SELECT value FROM settings WHERE key=$1", adminModelPolicyKey(tc.id)).Scan(&value))
+		row, err := decodeAdminModelPolicy(value, tc.id)
+		require.NoError(t, err)
+		require.True(t, row.Enabled)
+		require.Equal(t, "credits", row.Pricing.Currency)
+		require.Equal(t, mediaUnitVideoIOSecond, row.Pricing.PriceUnit)
+		require.Len(t, row.Pricing.ResolutionPrices, len(tc.input))
+		for i, r := range row.Pricing.ResolutionPrices {
+			require.Equal(t, []string{"480P", "720P", "1080P", "4K"}[i], r.Resolution)
+			require.Equal(t, tc.input[i], *r.InputUnitPrice)
+			require.Equal(t, tc.output[i], *r.UnitPrice)
+			if r.Resolution == "4K" {
+				require.Equal(t, tc.hdr[0], *r.HDRUnitPrice)
+			}
+			if tc.fallback != nil {
+				require.Equal(t, tc.fallback[i], *r.FallbackUnitPrice)
+			}
+		}
+	}
+	_, err = tx.Exec("UPDATE settings SET value='admin override' WHERE key=$1", adminModelPolicyKey("happywan"))
+	require.NoError(t, err)
+	res, err = tx.Exec(string(script))
+	require.NoError(t, err)
+	affected, err = res.RowsAffected()
+	require.NoError(t, err)
+	require.Zero(t, affected)
+	var value string
+	require.NoError(t, tx.QueryRow("SELECT value FROM settings WHERE key=$1", adminModelPolicyKey("happywan")).Scan(&value))
+	require.Equal(t, "admin override", value)
+}

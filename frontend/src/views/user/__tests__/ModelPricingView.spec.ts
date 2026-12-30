@@ -22,6 +22,25 @@ function mountPricing() {
 describe('ModelPricingView media prices', () => {
   beforeEach(() => getAvailable.mockReset())
 
+  it('shows video input and output prices including HDR and fallback rates without a second conversion', async () => {
+    getAvailable.mockResolvedValue({ groups: [{
+      id: 1, name: '北京', platform: 'dashscope', rate_multiplier: 1, effective_rate_multiplier: 11,
+      models: [
+        { id: 'happywan-prime', billing_mode: 'video', pricing_available: true, price_unit: 'video_io_second',
+          tiers: [{ label: '4K', input_unit_price: 21.78, unit_price: 36.3, hdr_unit_price: 41.8 }] },
+        { id: 'wan3.0-video-prime', billing_mode: 'video', pricing_available: true, price_unit: 'video_io_second',
+          tiers: [{ label: '480P', input_unit_price: 4.95, unit_price: 4.95, fallback_unit_price: 0 }] }
+      ]
+    }] })
+    const wrapper = mountPricing()
+    await flushPromises()
+    expect(wrapper.text()).toContain('参考视频输入 21.78 ✦ / 秒')
+    expect(wrapper.text()).toContain('SDR 输出 36.3 ✦ / 秒')
+    expect(wrapper.text()).toContain('HDR 输出 41.8 ✦ / 秒')
+    expect(wrapper.text()).toContain('生成视频输出 4.95 ✦ / 秒')
+    expect(wrapper.text()).toContain('降级后输入和输出 0 ✦ / 秒')
+  })
+
   it('displays quoted input tiers, cache rates and time windows without another conversion', async () => {
     getAvailable.mockResolvedValue({ groups: [{
       id: 1, name: '北京', platform: 'openai', rate_multiplier: 1, effective_rate_multiplier: 70,

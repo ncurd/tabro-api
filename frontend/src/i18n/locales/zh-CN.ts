@@ -39,6 +39,17 @@ export default {
     "requiredVideoPrice": "请至少填写默认单价或一个分辨率单价，留空不代表免费。",
     "videoDefaultPrice": "默认单价（{currency} / 秒，可选）",
     "videoResolutionPrice": "{resolution} 单价（{currency} / 秒，可选）",
+    "videoIOPriceHint": "按分辨率分别设置输入和输出的每秒价格，单位为{currency}。每档填全或整档留空。留空的档位将不可用。",
+    "requiredVideoIOPrice": "请至少配置一个分辨率，并填全该档的所有单价。",
+    "invalidFallbackPrice": "降级单价不能高于输入或输出单价。",
+    "videoIOChanged": "保存后将替换原有的输入和输出分档价格。",
+    "videoRates": {
+      "input_unit_price": "参考视频输入",
+      "unit_price": "生成视频输出",
+      "sdr": "SDR 输出",
+      "hdr_unit_price": "HDR 输出",
+      "fallback_unit_price": "降级后输入和输出"
+    },
     "videoDefault": "默认",
     "input_audio_price_per_second": "音频输入 / 秒",
     "output_audio_price_per_second": "音频输出 / 秒",
@@ -87,6 +98,7 @@ export default {
       "per_request": "按次"
     },
     "units": {
+      "video_io_second": "输入和输出分别按秒",
       "million_tokens": "百万 Token",
       "second": "秒",
       "character": "字符",

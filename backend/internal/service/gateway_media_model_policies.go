@@ -9,6 +9,7 @@ const (
 	mediaUnitInputAudioSecond  = "input_audio_second"
 	mediaUnitOutputAudioSecond = "output_audio_second"
 	mediaUnitOutputVideoSecond = "output_video_second"
+	mediaUnitVideoIOSecond     = "video_io_second"
 )
 
 // Kept small so isolated billing fixtures can supply policy prices without an
@@ -49,6 +50,8 @@ func resolveMediaModelPrice(ctx context.Context, channelPrice *ChannelModelPrici
 	switch {
 	case price.BillingMode == BillingModePerRequest:
 		unit = "request"
+	case kind == MediaJobKindVideoGeneration && price.PriceUnit == mediaUnitVideoIOSecond:
+		unit = mediaUnitVideoIOSecond
 	case kind == MediaJobKindAudioTranscription || kind == MediaJobKindVideoGeneration:
 		unit = "second"
 	case kind == MediaJobKindAudioSpeech:

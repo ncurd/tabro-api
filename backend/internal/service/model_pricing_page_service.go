@@ -105,10 +105,13 @@ type AvailableModelPricingModel struct {
 }
 
 type AvailableModelPricingTier struct {
-	Label     string  `json:"label"`
-	UnitPrice float64 `json:"unit_price"`
-	MinTokens int     `json:"min_tokens,omitempty"`
-	MaxTokens *int    `json:"max_tokens,omitempty"`
+	Label             string   `json:"label"`
+	UnitPrice         float64  `json:"unit_price"`
+	InputUnitPrice    *float64 `json:"input_unit_price,omitempty"`
+	HDRUnitPrice      *float64 `json:"hdr_unit_price,omitempty"`
+	FallbackUnitPrice *float64 `json:"fallback_unit_price,omitempty"`
+	MinTokens         int      `json:"min_tokens,omitempty"`
+	MaxTokens         *int     `json:"max_tokens,omitempty"`
 }
 
 func (s *ModelPricingPageService) pricingConversion(ctx context.Context) (bool, float64, error) {
@@ -281,6 +284,11 @@ func finiteConvertedModelPricing(model AvailableModelPricingModel) bool {
 	}
 	for _, tier := range model.Tiers {
 		prices = append(prices, tier.UnitPrice)
+		for _, value := range []*float64{tier.InputUnitPrice, tier.HDRUnitPrice, tier.FallbackUnitPrice} {
+			if value != nil && !finiteNonnegativeCredit(*value) {
+				return false
+			}
+		}
 	}
 	for _, price := range prices {
 		if !finiteNonnegativeCredit(price) {
@@ -453,7 +461,10 @@ func (s *ModelPricingPageService) resolveModelPricing(ctx context.Context, group
 			}
 			result.Tiers = append(result.Tiers, AvailableModelPricingTier{
 				Label: tier.TierLabel, UnitPrice: *tier.PerRequestPrice * effectiveRate,
-				MinTokens: tier.MinTokens, MaxTokens: tier.MaxTokens,
+				InputUnitPrice:    multiplyPrice(tier.InputUnitPrice, effectiveRate),
+				HDRUnitPrice:      multiplyPrice(tier.HDRUnitPrice, effectiveRate),
+				FallbackUnitPrice: multiplyPrice(tier.FallbackUnitPrice, effectiveRate),
+				MinTokens:         tier.MinTokens, MaxTokens: tier.MaxTokens,
 			})
 			result.PricingAvailable = true
 		}

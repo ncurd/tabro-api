@@ -13,6 +13,13 @@ func applyFrozenMediaDurationBound(bounds map[string]bc.Decimal, raw json.RawMes
 	if json.Unmarshal(raw, &snapshot) != nil {
 		return bc.ErrState
 	}
+	if p := snapshot.MediaPrice; p != nil && p.Unit == mediaUnitVideoIOSecond {
+		if snapshot.MediaKind != MediaJobKindVideoGeneration || p.VideoOptions == nil || bounds["video_seconds"] == "" {
+			return bc.ErrState
+		}
+		bounds["input_video_seconds"] = bc.Decimal(strconv.Itoa(videoInputBound(snapshot.BillingModel, *p.VideoOptions)))
+		return nil
+	}
 	if snapshot.MediaPrice == nil || snapshot.MediaPrice.Unit != mediaUnitOutputAudioSecond {
 		return nil
 	}

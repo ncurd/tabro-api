@@ -231,7 +231,19 @@ func (s *GatewayService) maximumMediaCredit(ctx context.Context, path string, qu
 	if price.Mode == BillingModePerRequest {
 		qty = 1
 	}
-	maximum, err := gatewayCreditDecimal(unit*qty*rate, true)
+	cost := unit * qty
+	if price.Unit == mediaUnitVideoIOSecond {
+		options, ok := ctx.Value(videoOptionsKey{}).(videoBillingOptions)
+		if !ok {
+			return "", nil, bc.ErrConflict
+		}
+		price.VideoOptions = &options
+		cost, err = price.maximumVideoCost(model, quote.ServiceTier, qty)
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	maximum, err := gatewayCreditDecimal(cost*rate, true)
 	if err != nil {
 		return "", nil, err
 	}

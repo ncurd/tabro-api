@@ -242,6 +242,9 @@ func (s *ModelPricingPageService) gatewayDisplayPrice(ctx context.Context, id, b
 			if amount := scale.optional(tier.PerRequestPrice); amount != nil {
 				row.Tiers = append(row.Tiers, AvailableModelPricingTier{
 					Label: tier.TierLabel, UnitPrice: *amount, MinTokens: tier.MinTokens, MaxTokens: tier.MaxTokens,
+					InputUnitPrice:    scale.optional(tier.InputUnitPrice),
+					HDRUnitPrice:      scale.optional(tier.HDRUnitPrice),
+					FallbackUnitPrice: scale.optional(tier.FallbackUnitPrice),
 				})
 			}
 		}
@@ -261,6 +264,9 @@ func (p *GatewayModelPrice) gatewayMediaUnits(path string, resolved *ResolvedPri
 	switch strings.TrimPrefix(path, "/v1") {
 	case "/videos/generations":
 		mode, unit = BillingModeVideo, "second"
+		if resolved.PriceUnit == mediaUnitVideoIOSecond {
+			unit = mediaUnitVideoIOSecond
+		}
 		p.OutputVideoPricePerSecond = scale.optional(resolved.OutputVideoPricePerSecond)
 	case "/audio/transcriptions", "/audio/transcriptions/stream":
 		mode, unit = BillingModeAudio, "second"

@@ -44,8 +44,11 @@ type AdminModelPrice struct {
 }
 
 type AdminModelResolutionPrice struct {
-	Resolution string   `json:"resolution"`
-	UnitPrice  *float64 `json:"unit_price"`
+	Resolution        string   `json:"resolution"`
+	UnitPrice         *float64 `json:"unit_price"`
+	InputUnitPrice    *float64 `json:"input_unit_price,omitempty"`
+	HDRUnitPrice      *float64 `json:"hdr_unit_price,omitempty"`
+	FallbackUnitPrice *float64 `json:"fallback_unit_price,omitempty"`
 }
 
 type AdminModelPolicy struct {
@@ -172,6 +175,30 @@ func (s *AdminModelPolicyService) FilterEnabledModels(ctx context.Context, model
 	return result, nil
 }
 
+func validateVideoIOTier(model, resolution string, tier AdminModelResolutionPrice) error {
+	if resolution != "480P" && resolution != "720P" && resolution != "1080P" && !(model == "happywan-prime" && resolution == "4K") {
+		return fmt.Errorf("%w: unsupported video resolution %s for %s", ErrAdminModelPolicyInvalid, resolution, model)
+	}
+	if tier.InputUnitPrice == nil {
+		return fmt.Errorf("%w: video input price required for %s", ErrAdminModelPolicyInvalid, resolution)
+	}
+	if (tier.HDRUnitPrice != nil) != (resolution == "4K") {
+		return fmt.Errorf("%w: HDR price required exclusively for happywan-prime 4K", ErrAdminModelPolicyInvalid)
+	}
+	if (tier.FallbackUnitPrice != nil) != (model == "wan3.0-video-prime") {
+		return fmt.Errorf("%w: fallback price required exclusively for wan3.0-video-prime", ErrAdminModelPolicyInvalid)
+	}
+	for _, price := range []*float64{tier.InputUnitPrice, tier.HDRUnitPrice, tier.FallbackUnitPrice} {
+		if price != nil && !validMediaPrice(*price) {
+			return fmt.Errorf("%w: video prices must be finite and nonnegative", ErrAdminModelPolicyInvalid)
+		}
+	}
+	if fallback := tier.FallbackUnitPrice; fallback != nil && (*fallback > *tier.InputUnitPrice || *fallback > *tier.UnitPrice) {
+		return fmt.Errorf("%w: video fallback price cannot exceed the input or output price", ErrAdminModelPolicyInvalid)
+	}
+	return nil
+}
+
 func validateAdminModelPrice(model string, p *AdminModelPrice) error {
 	if p == nil {
 		return nil
@@ -186,6 +213,17 @@ func validateAdminModelPrice(model string, p *AdminModelPrice) error {
 	}
 	if len(p.ResolutionPrices) > 0 && p.BillingMode != BillingModeVideo && !(p.BillingMode == BillingModeImage && p.PriceUnit == "image") {
 		return fmt.Errorf("%w: resolution prices require video or image billing mode", ErrAdminModelPolicyInvalid)
+	}
+	modelID := strings.ToLower(strings.TrimSpace(model))
+	if p.PriceUnit == mediaUnitVideoIOSecond {
+		if p.BillingMode != BillingModeVideo || p.UnitPrice != nil || len(p.ResolutionPrices) == 0 {
+			return fmt.Errorf("%w: video input and output pricing requires resolution tiers without a default", ErrAdminModelPolicyInvalid)
+		}
+		switch modelID {
+		case "happywan", "happywan-prime", "wan3.0-video", "wan3.0-video-prime":
+		default:
+			return fmt.Errorf("%w: unsupported model for video input and output pricing", ErrAdminModelPolicyInvalid)
+		}
 	}
 	resolutions := make(map[string]bool, len(p.ResolutionPrices))
 	for _, tier := range p.ResolutionPrices {
@@ -203,6 +241,13 @@ func validateAdminModelPrice(model string, p *AdminModelPrice) error {
 		if tier.UnitPrice == nil || !validMediaPrice(*tier.UnitPrice) {
 			return fmt.Errorf("%w: resolution prices must be explicit finite nonnegative numbers", ErrAdminModelPolicyInvalid)
 		}
+		if p.PriceUnit == mediaUnitVideoIOSecond {
+			if err := validateVideoIOTier(modelID, resolution, tier); err != nil {
+				return err
+			}
+		} else if tier.InputUnitPrice != nil || tier.HDRUnitPrice != nil || tier.FallbackUnitPrice != nil {
+			return fmt.Errorf("%w: video input, HDR and fallback prices require video_io_second", ErrAdminModelPolicyInvalid)
+		}
 	}
 	if p.BillingMode == BillingModeImage && len(resolutions) > 0 && p.UnitPrice == nil && (!resolutions["1K"] || !resolutions["2K"]) {
 		return fmt.Errorf("%w: automatic image size requires both 1K and 2K prices or a default", ErrAdminModelPolicyInvalid)
@@ -212,7 +257,6 @@ func validateAdminModelPrice(model string, p *AdminModelPrice) error {
 		if p.PriceUnit != "second" || !hasDurationPrices || p.UnitPrice != nil || p.InputPricePerMillion != nil || p.OutputPricePerMillion != nil || p.CacheWritePricePerMillion != nil || p.CacheReadPricePerMillion != nil {
 			return fmt.Errorf("%w: duration pricing requires at least one per-second direction price and no token or unit prices", ErrAdminModelPolicyInvalid)
 		}
-		modelID := strings.ToLower(strings.TrimSpace(model))
 		knownASR := IsNativeRealtimeASRModel(modelID) || isSynchronousDashScopeASR(modelID)
 		knownTTS := IsQwenRealtimeTTSModel(modelID) || IsDashScopeURLSpeechModel(modelID) || modelID == "azure-tts" || modelID == QwenVoiceCloneModel
 		if knownASR && p.InputAudioPricePerSecond == nil {
@@ -241,7 +285,10 @@ func validateAdminModelPrice(model string, p *AdminModelPrice) error {
 	if p.InputPricePerMillion != nil || p.OutputPricePerMillion != nil || p.CacheWritePricePerMillion != nil || p.CacheReadPricePerMillion != nil || (p.UnitPrice == nil && len(p.ResolutionPrices) == 0) {
 		return fmt.Errorf("%w: unit pricing requires an explicit unit price", ErrAdminModelPolicyInvalid)
 	}
-	valid := p.BillingMode == BillingModePerRequest && p.PriceUnit == "request" || p.BillingMode == BillingModeImage && p.PriceUnit == "image" || p.BillingMode == BillingModeVideo && p.PriceUnit == "second" || p.BillingMode == BillingModeAudio && (p.PriceUnit == "second" || p.PriceUnit == "character")
+	valid := p.BillingMode == BillingModePerRequest && p.PriceUnit == "request" ||
+		p.BillingMode == BillingModeImage && p.PriceUnit == "image" ||
+		p.BillingMode == BillingModeVideo && (p.PriceUnit == "second" || p.PriceUnit == mediaUnitVideoIOSecond) ||
+		p.BillingMode == BillingModeAudio && (p.PriceUnit == "second" || p.PriceUnit == "character")
 	if !valid {
 		return fmt.Errorf("%w: billing mode and price unit do not match", ErrAdminModelPolicyInvalid)
 	}

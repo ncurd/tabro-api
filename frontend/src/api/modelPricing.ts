@@ -1,14 +1,14 @@
 import { apiClient } from './client'
+import type { VideoTierRates } from '@/utils/videoPricing'
 
 export interface AvailableModelPricingModel {
   id: string
   pricing_available: boolean
   billing_mode?: 'token' | 'duration' | 'per_request' | 'image' | 'audio' | 'video'
   unit_price?: number | null
-  price_unit?: 'million_tokens' | 'second' | 'character' | 'image' | 'request' | 'audio_unit'
-  tiers?: Array<{
+  price_unit?: 'million_tokens' | 'second' | 'video_io_second' | 'character' | 'image' | 'request' | 'audio_unit'
+  tiers?: Array<VideoTierRates & {
     label: string
-    unit_price: number
     min_tokens?: number
     max_tokens?: number | null
   }>
