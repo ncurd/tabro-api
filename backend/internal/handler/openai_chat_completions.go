@@ -118,14 +118,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	for {
 		c.Set("openai_chat_completions_fallback_model", "")
 		reqLog.Debug("openai_chat_completions.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
-		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithScheduler(
-			c.Request.Context(),
-			apiKey.GroupID,
-			"",
-			sessionHash,
-			reqModel,
-			failedAccountIDs,
-			service.OpenAIUpstreamTransportAny,
+		selection, scheduleDecision, err := h.selectChatOrImageAccount(
+			c.Request.Context(), apiKey, sessionHash, reqModel, channelMapping, failedAccountIDs, service.OpenAIUpstreamTransportAny, "/v1/chat/completions",
 		)
 		if err != nil {
 			reqLog.Warn("openai_chat_completions.account_select_failed",
@@ -134,7 +128,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			)
 			if len(failedAccountIDs) == 0 {
 				defaultModel := ""
-				if apiKey.Group != nil {
+				if apiKey.Group != nil && apiKey.Group.Platform != service.PlatformDashScope {
 					defaultModel = apiKey.Group.DefaultMappedModel
 				}
 				if defaultModel != "" && defaultModel != reqModel {
@@ -186,6 +180,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		forwardStart := time.Now()
 
 		defaultMappedModel := resolveOpenAIForwardDefaultMappedModel(apiKey, c.GetString("openai_chat_completions_fallback_model"))
+		if account.Platform == service.PlatformDashScope {
+			defaultMappedModel = ""
+		}
 		if channelMapping.Mapped {
 			defaultMappedModel = channelMapping.MappedModel
 		}
@@ -205,6 +202,13 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			service.SetOpsLatencyMs(c, service.OpsTimeToFirstTokenMsKey, int64(*result.FirstTokenMs))
 		}
 		if err != nil {
+			var nativeErr *service.DashScopeChatRequestError
+			if errors.As(err, &nativeErr) {
+				if !c.Writer.Written() {
+					h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", nativeErr.Error(), streamStarted)
+				}
+				return
+			}
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
 				h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil)

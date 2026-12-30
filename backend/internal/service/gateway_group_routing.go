@@ -245,6 +245,9 @@ func gatewayCandidateSupports(candidate GatewayRoutingCandidate, platform, model
 		if !compatible || (model != "" && !account.IsModelSupported(model)) {
 			continue
 		}
+		if platform == PlatformDashScope && !account.SupportsDashScopeRequest(request.Path, model) {
+			continue
+		}
 		if requireExplicit && !channelMapped {
 			if _, mapped := account.ResolveMappedModel(request.Model); !mapped {
 				continue
@@ -290,6 +293,12 @@ func gatewayPreferredPlatforms(request GatewayGroupRequest) []string {
 	if strings.Contains(path, "/v1beta/") {
 		return []string{PlatformGemini, PlatformAntigravity}
 	}
+	if strings.HasSuffix(path, "/images/generations") {
+		if dashScopeModelPath(request.Model) == "/v1/images/generations" {
+			return []string{PlatformDashScope, PlatformOpenAI}
+		}
+		return []string{PlatformOpenAI, PlatformDashScope}
+	}
 	if strings.Contains(path, "/images/") || (request.Model == "" && strings.HasSuffix(path, "/responses")) {
 		return []string{PlatformOpenAI}
 	}
@@ -313,6 +322,9 @@ func gatewayPreferredPlatforms(request GatewayGroupRequest) []string {
 		return []string{PlatformDashScope, PlatformVolcengineArk}
 	}
 	platforms := []string{PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformAntigravity}
+	if strings.HasSuffix(path, "/chat/completions") {
+		platforms = []string{PlatformOpenAI, PlatformDashScope, PlatformAnthropic, PlatformGemini, PlatformAntigravity}
+	}
 	if strings.Contains(path, "/messages") {
 		platforms = []string{PlatformAnthropic, PlatformGemini, PlatformAntigravity, PlatformOpenAI}
 	}

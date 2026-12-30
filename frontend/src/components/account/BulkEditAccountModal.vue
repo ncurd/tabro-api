@@ -227,9 +227,9 @@
 
               <ModelWhitelistSelector
                 v-model="allowedModels"
-                :platforms="selectedPlatforms"
+                :platforms="modelPlatforms"
                 :account-type="modelAccountType"
-                :base-url="enableBaseUrl ? baseUrl : undefined"
+                :base-url="modelBaseUrl"
               />
 
               <p class="text-xs text-gray-500 dark:text-gray-400">
@@ -332,7 +332,7 @@
               </button>
 
               <!-- Quick Add Buttons -->
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
                 <button
                   v-for="preset in filteredPresets"
                   :key="preset.label"
@@ -917,6 +917,7 @@ import Select from '@/components/common/Select.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
+import { aliyunEndpoint, isAliyunBaseUrl } from '@/utils/aliyun'
 import Icon from '@/components/icons/Icon.vue'
 import {
   buildModelMappingObject as buildModelMappingPayload,
@@ -935,6 +936,7 @@ interface Props {
   accountIds: number[]
   selectedPlatforms: AccountPlatform[]
   selectedTypes: AccountType[]
+  selectedBaseUrl?: string
   proxies: ProxyConfig[]
   groups: AdminGroup[]
 }
@@ -983,12 +985,28 @@ const modelAccountType = computed(() => props.selectedTypes.includes('oauth')
   ? 'oauth'
   : props.selectedTypes.length === 1 ? props.selectedTypes[0] : undefined)
 
+// Only an explicitly enabled, nonempty edit changes the saved endpoint.
+// A common endpoint is used solely to scope suggestions and presets.
+const editedBaseUrl = computed(() => {
+  const raw = enableBaseUrl.value ? baseUrl.value.trim() : ''
+  if (!raw || modelAccountType.value !== 'apikey') return raw
+  const platform = props.selectedPlatforms[0]
+  if (isMixedPlatform.value) return isAliyunBaseUrl(raw) ? undefined : raw
+  if (platform === 'openai' && (isAliyunBaseUrl(props.selectedBaseUrl) || isAliyunBaseUrl(raw))) {
+    return aliyunEndpoint('openai', raw)
+  }
+  return platform === 'dashscope' && isAliyunBaseUrl(raw) ? aliyunEndpoint('dashscope', raw) : raw
+})
+const modelBaseUrl = computed(() => editedBaseUrl.value || props.selectedBaseUrl)
+const modelPlatforms = computed(() => !isMixedPlatform.value && props.selectedPlatforms[0] === 'openai' &&
+  modelAccountType.value === 'apikey' && isAliyunBaseUrl(modelBaseUrl.value) ? ['aliyun'] : props.selectedPlatforms)
+
 const filteredPresets = computed(() => {
   if (props.selectedPlatforms.length === 0) return []
 
   const dedupedPresets = new Map<string, ReturnType<typeof getPresetMappingsByPlatform>[number]>()
-  for (const platform of props.selectedPlatforms) {
-    for (const preset of getPresetMappingsByPlatform(platform, modelAccountType.value, enableBaseUrl.value ? baseUrl.value : undefined)) {
+  for (const platform of modelPlatforms.value) {
+    for (const preset of getPresetMappingsByPlatform(platform, modelAccountType.value, modelBaseUrl.value)) {
       const key = `${preset.from}=>${preset.to}`
       if (!dedupedPresets.has(key)) {
         dedupedPresets.set(key, preset)
@@ -1203,12 +1221,9 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     updates.group_ids = groupIds.value
   }
 
-  if (enableBaseUrl.value) {
-    const baseUrlValue = baseUrl.value.trim()
-    if (baseUrlValue) {
-      credentials.base_url = baseUrlValue
-      credentialsChanged = true
-    }
+  if (editedBaseUrl.value) {
+    credentials.base_url = editedBaseUrl.value
+    credentialsChanged = true
   }
 
   if (enableOpenAIPassthrough.value) {
@@ -1359,6 +1374,10 @@ const handleSubmit = async () => {
     return
   }
 
+  if (editedBaseUrl.value === undefined) {
+    appStore.showError(t('admin.accounts.aliyun.invalidUrl'))
+    return
+  }
   const built = buildUpdatePayload()
   if (!built) {
     appStore.showError(t('admin.accounts.bulkEdit.noFieldsSelected'))

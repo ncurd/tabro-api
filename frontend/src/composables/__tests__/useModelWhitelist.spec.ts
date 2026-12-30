@@ -106,7 +106,8 @@ describe('useModelWhitelist', () => {
     const baseUrl = 'https://coding.dashscope.aliyuncs.com/v1'
     expect(getModelsByPlatform('openai', 'oauth', baseUrl)).toEqual(getModelsByPlatform('openai', 'oauth'))
     expect(getModelsByPlatform('anthropic', 'apikey', baseUrl)).toEqual(getModelsByPlatform('anthropic', 'apikey'))
-    expect(getModelsByPlatform('dashscope', 'apikey', baseUrl)).toEqual(getModelsByPlatform('dashscope', 'apikey'))
+    expect(getModelsByPlatform('dashscope', 'apikey', baseUrl)).not.toContain('qwen4-max')
+    expect(getModelsByPlatform('dashscope', 'apikey', baseUrl)).toContain('qwen3-asr-flash')
     expect(getPresetMappingsByPlatform('openai', 'oauth', baseUrl)).toEqual(getPresetMappingsByPlatform('openai', 'oauth'))
   })
 

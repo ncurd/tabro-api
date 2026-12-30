@@ -59,7 +59,7 @@ function createStreamResponse(lines: string[]) {
   } as Response
 }
 
-function mountModal() {
+function mountModal(overrides: Record<string, unknown> = {}) {
   return mount(AccountTestModal, {
     props: {
       show: false,
@@ -68,13 +68,17 @@ function mountModal() {
         name: 'Gemini Image Test',
         platform: 'gemini',
         type: 'apikey',
-        status: 'active'
+        status: 'active',
+        ...overrides
       }
     } as any,
     global: {
       stubs: {
         BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
-        Select: { template: '<div class="select-stub"></div>' },
+        Select: {
+          props: ['modelValue', 'options'],
+          template: '<div class="select-stub"><div v-for="option in options" :key="option.id">{{ option.id }}</div></div>'
+        },
         TextArea: {
           props: ['modelValue'],
           emits: ['update:modelValue'],
@@ -114,6 +118,53 @@ describe('AccountTestModal', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it.each(['openai', 'dashscope'])('tests a permitted text alias before expensive or media models on %s', async (platform) => {
+    const base = 'https://myspace.cn-beijing.maas.aliyuncs.com'
+    const wrapper = mountModal({
+      platform,
+      credentials: {
+        base_url: platform === 'dashscope' ? base : base + '/compatible-mode/v1',
+        model_mapping: { draw: 'qwen-image-3.0', chat: 'qwen-flash', expensive: 'qwen4-max' }
+      }
+    })
+    getAvailableModels.mockResolvedValueOnce([{ id: 'draw' }, { id: 'expensive' }, { id: 'chat' }])
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.get('.select-stub').text()).toBe('chatexpensive')
+    const start = wrapper.findAll('button').find(button => button.text().includes('admin.accounts.startTest'))!
+    await start.trigger('click')
+    await flushPromises()
+    const [, request] = vi.mocked(global.fetch).mock.calls[0]
+    expect(JSON.parse(String(request?.body))).toEqual({ model_id: 'chat', prompt: '' })
+    wrapper.unmount()
+  })
+
+  it.each(['openai', 'dashscope'])('keeps media-only %s accounts out of the chat test', async (platform) => {
+    const wrapper = mountModal({
+      platform,
+      credentials: { base_url: platform === 'openai' ? 'https://dashscope.aliyuncs.com/compatible-mode/v1' : 'https://dashscope.aliyuncs.com' }
+    })
+    getAvailableModels.mockResolvedValueOnce([{ id: 'qwen-image-2.1-pro' }, { id: 'wan2.7-i2v' }, { id: 'fun-asr-realtime' }])
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.accounts.aliyun.noTextTest')
+    expect(wrapper.find('.select-stub').exists()).toBe(false)
+    const start = wrapper.findAll('button').find(button => button.text().includes('admin.accounts.startTest'))!
+    expect(start.attributes('disabled')).toBeDefined()
+    await start.trigger('click')
+    expect(global.fetch).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('omits compatible-only text models on DashScope', async () => {
+    const wrapper = mountModal({ platform: 'dashscope' })
+    getAvailableModels.mockResolvedValueOnce([{ id: 'glm-5.4' }, { id: 'qwen-plus' }])
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(wrapper.get('.select-stub').text()).toBe('qwen-plus')
+    wrapper.unmount()
   })
 
   it('gemini 图片模型测试会携带提示词并渲染图片预览', async () => {

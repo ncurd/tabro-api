@@ -135,6 +135,65 @@ describe('BulkEditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    ['openai', 'https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', 'glm-5.4'],
+    ['dashscope', 'https://ws.cn-beijing.maas.aliyuncs.com', 'happywan']
+  ])('uses a shared %s endpoint for suggestions without sending an endpoint change', async (platform, selectedBaseUrl, model) => {
+    const wrapper = mountModal({ selectedPlatforms: [platform], selectedTypes: ['apikey'], selectedBaseUrl })
+    const selector = wrapper.getComponent(ModelWhitelistSelector)
+    expect(selector.props('baseUrl')).toBe(selectedBaseUrl)
+    await wrapper.get('#bulk-edit-model-restriction-enabled').setValue(true)
+    await selector.get('div.cursor-pointer').trigger('click')
+    const buttons = selector.findAll('button')
+    const option = buttons.find(button => button.find('span.truncate').exists() && button.get('span.truncate').text() === model)
+    expect(option).toBeDefined()
+    expect(buttons.map(button => button.text())).not.toContain('gpt-6.2-astra')
+    await option!.trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      credentials: { model_mapping: { [model]: model } }
+    })
+    wrapper.unmount()
+  })
+
+  it('keeps the shared Aliyun endpoint for mapping presets when a proposed address change is cancelled', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'], selectedBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' })
+    const mappingTab = wrapper.findAll('button').find(button => button.text().includes('admin.accounts.modelMapping'))
+    await mappingTab!.trigger('click')
+    expect(wrapper.text()).toContain('qwen-flash')
+    await wrapper.get('#bulk-edit-base-url-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url').setValue('https://ws.cn-beijing.maas.aliyuncs.com')
+    expect(wrapper.text()).toContain('qwen-image-3.0-pro')
+    await wrapper.get('#bulk-edit-base-url-enabled').setValue(false)
+    expect(wrapper.text()).not.toContain('qwen-image-3.0-pro')
+    expect(wrapper.text()).toContain('qwen-flash')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['openai', 'https://ws.cn-beijing.maas.aliyuncs.com', 'https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'],
+    ['dashscope', 'https://ws.cn-beijing.maas.aliyuncs.com/api/v1', 'https://ws.cn-beijing.maas.aliyuncs.com']
+  ])('normalizes an explicit endpoint change for %s only', async (platform, entered, expected) => {
+    const wrapper = mountModal({ selectedPlatforms: [platform], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-base-url-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url').setValue(entered)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], { credentials: { base_url: expected } })
+    wrapper.unmount()
+  })
+
+  it('does not write a shared service address to accounts using different protocols', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai', 'dashscope'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-base-url-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-base-url').setValue('https://ws.cn-beijing.maas.aliyuncs.com')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('antigravity 白名单包含 Gemini 图片模型且过滤掉普通 GPT 模型', async () => {
     const wrapper = mountModal()
     const selector = wrapper.findComponent(ModelWhitelistSelector)

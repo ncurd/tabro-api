@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyun"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	gocache "github.com/patrickmn/go-cache"
 	"github.com/stretchr/testify/require"
@@ -225,7 +226,12 @@ func TestGetAvailableModels_MediaPlatformsDefaultsAndAliases(t *testing.T) {
 			}
 			repo := &modelsListAccountRepoStub{byGroup: map[int64][]Account{groupID: {account}}}
 			svc := &GatewayService{accountRepo: repo}
-			require.ElementsMatch(t, DefaultMediaModels(platform), svc.GetAvailableModels(context.Background(), &groupID, platform))
+			expected := DefaultMediaModels(platform)
+			if platform == PlatformDashScope {
+				expected = append(expected, aliyun.DashScopeImageModelIDs(happyWanWorkspace)...)
+				expected = append(expected, aliyun.DashScopeTextModelIDs(happyWanWorkspace)...)
+			}
+			require.ElementsMatch(t, expected, svc.GetAvailableModels(context.Background(), &groupID, platform))
 			account.Credentials = map[string]any{"model_mapping": map[string]any{"video-alias": "ep-private-deployment"}}
 			repo.byGroup[groupID] = []Account{account}
 			require.Equal(t, []string{"video-alias"}, svc.GetAvailableModels(context.Background(), &groupID, platform))

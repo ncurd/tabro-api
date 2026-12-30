@@ -106,6 +106,16 @@ func DefaultMediaModels(platform string) []string {
 
 func (a *Account) AvailableMediaModels() []openai.Model {
 	ids := DefaultMediaModels(a.Platform)
+	if a.Platform == PlatformDashScope {
+		raw := a.GetCredential("base_url")
+		// Shared endpoints omit workspace-only releases from suggestions.
+		// Keep explicit legacy Wan 3.0 aliases and custom proxies intact.
+		if !supportsHappyWanEndpoint(a) {
+			ids = slices.DeleteFunc(ids, func(id string) bool { return strings.HasPrefix(id, "wan3.0-video") })
+		}
+		ids = append(ids, aliyun.DashScopeImageModelIDs(raw)...)
+		ids = append(ids, aliyun.DashScopeTextModelIDs(raw)...)
+	}
 	if mapping := a.GetModelMapping(); len(mapping) > 0 {
 		ids = make([]string, 0, len(mapping))
 		for model := range mapping {
@@ -115,6 +125,9 @@ func (a *Account) AvailableMediaModels() []openai.Model {
 	}
 	models := make([]openai.Model, 0, len(ids))
 	for _, id := range ids {
+		if a.Platform == PlatformDashScope && !a.IsModelSupported(id) {
+			continue
+		}
 		models = append(models, openai.Model{ID: id, Object: "model", Type: "model", DisplayName: id, OwnedBy: a.Platform})
 	}
 	return models

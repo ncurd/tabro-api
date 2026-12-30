@@ -3,7 +3,7 @@
     <!-- Row 1: Platform + Type -->
     <div class="inline-flex items-center overflow-hidden rounded-md">
       <span :class="['inline-flex items-center gap-1 px-2 py-1', platformClass]">
-        <PlatformIcon :platform="platform" size="xs" />
+        <PlatformIcon :platform="isAliyun ? 'dashscope' : platform" size="xs" />
         <span>{{ platformLabel }}</span>
       </span>
       <span :class="['inline-flex items-center gap-1 px-1.5 py-1', typeClass]">
@@ -56,6 +56,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AccountPlatform, AccountType } from '@/types'
+import { platformLabel as defaultPlatformLabel } from '@/utils/platformColors'
 import PlatformIcon from './PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 
@@ -64,6 +65,7 @@ const { t } = useI18n()
 interface Props {
   platform: AccountPlatform
   type: AccountType
+  aliyunMode?: 'openai' | 'dashscope'
   planType?: string
   privacyMode?: string
   subscriptionExpiresAt?: string
@@ -71,11 +73,11 @@ interface Props {
 
 const props = defineProps<Props>()
 
+const isAliyun = computed(() => props.platform === 'dashscope' || !!props.aliyunMode)
 const platformLabel = computed(() => {
-  if (props.platform === 'anthropic') return 'Anthropic'
-  if (props.platform === 'openai') return 'OpenAI'
-  if (props.platform === 'antigravity') return 'Antigravity'
-  return 'Gemini'
+  if (!isAliyun.value) return defaultPlatformLabel(props.platform)
+  const mode = props.platform === 'dashscope' ? t('admin.accounts.aliyun.native') : t('admin.accounts.aliyun.compatible')
+  return `${t('admin.accounts.aliyun.name')} · ${mode}`
 })
 
 const typeLabel = computed(() => {
@@ -114,6 +116,9 @@ const planLabel = computed(() => {
 })
 
 const platformClass = computed(() => {
+  if (isAliyun.value) {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
+  }
   if (props.platform === 'anthropic') {
     return 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
   }
@@ -127,6 +132,7 @@ const platformClass = computed(() => {
 })
 
 const typeClass = computed(() => {
+  if (isAliyun.value) return platformClass.value
   if (props.platform === 'anthropic') {
     return 'bg-orange-100 text-orange-600 dark:bg-orange-900/30 dark:text-orange-400'
   }

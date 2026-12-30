@@ -240,7 +240,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		return nil, err
 	}
 	gatewayWebSearchHandler := handler.NewGatewayWebSearchHandler(configConfig, gatewayBillingCoordinator)
-	openAIGatewayHandler := handler.NewOpenAIGatewayHandler(openAIGatewayService, concurrencyService, billingCacheService, apiKeyService, usageRecordWorkerPool, errorPassthroughService, configConfig)
+	openAIGatewayHandler := handler.NewOpenAIGatewayHandler(openAIGatewayService, gatewayService, concurrencyService, billingCacheService, apiKeyService, usageRecordWorkerPool, errorPassthroughService, configConfig)
 	mediaGenerationJobRepository := repository.NewMediaGenerationJobRepository(client)
 	mediaBillingService := service.ProvideMediaBillingServiceWithModelPolicies(channelService, usageBillingRepository, usageLogRepository, billingCacheService, userGroupRateRepository, apiKeyService, configConfig, adminModelPolicyService)
 	mediaGenerationService := service.ProvideMediaGenerationService(accountRepository, mediaGenerationJobRepository, usageLogRepository, httpUpstream, configConfig, mediaBillingService)

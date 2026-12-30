@@ -11,6 +11,10 @@ func resolveOpenAIForwardModel(account *Account, requestedModel, defaultMappedMo
 		return requestedModel
 	}
 
+	// Native DashScope uses the channel target as its account whitelist key.
+	if account.Platform == PlatformDashScope && defaultMappedModel != "" {
+		return account.GetMappedModel(defaultMappedModel)
+	}
 	mappedModel, matched := account.ResolveMappedModel(requestedModel)
 	if !matched && defaultMappedModel != "" {
 		return defaultMappedModel

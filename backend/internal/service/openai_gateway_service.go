@@ -4378,16 +4378,26 @@ func (s *OpenAIGatewayService) buildUpstreamImagesGenerationsRequest(
 	token string,
 ) (*http.Request, error) {
 	targetURL := openaiImagesGenerationsAPIURL
+	isDashScope := account.Platform == PlatformDashScope
+	model := gjson.GetBytes(body, "model").String()
+	if isDashScope && (account.Type != AccountTypeAPIKey || !aliyun.SupportsDashScopeImageModel(account.GetCredential("base_url"), model)) {
+		return nil, &OpenAIImageRequestError{Message: "this DashScope endpoint does not support the requested image model"}
+	}
 	if account.Type == AccountTypeAPIKey {
 		baseURL := account.GetOpenAIBaseURL()
+		if isDashScope {
+			baseURL = dashScopeBaseURL(account)
+		}
 		if baseURL != "" {
 			validatedURL, err := s.validateUpstreamBaseURL(baseURL)
 			if err != nil {
 				return nil, err
 			}
 			targetURL = buildOpenAIImagesGenerationsURL(validatedURL)
-			if aliyun.IsBeijingImageEndpoint(validatedURL) && aliyun.IsNativeImageModel(gjson.GetBytes(body, "model").String()) {
-				targetURL = strings.TrimSuffix(strings.TrimRight(validatedURL, "/"), "/compatible-mode/v1") + dashScopeImagePath
+			if isDashScope || aliyun.IsBeijingImageEndpoint(validatedURL) && aliyun.IsNativeImageModel(model) {
+				// dashScopeBaseURL has already removed any /api/v1 prefix.
+				base := strings.TrimSuffix(strings.TrimRight(validatedURL, "/"), "/compatible-mode/v1")
+				targetURL = base + dashScopeImagePath
 				body, err = dashScopeImageBody(body)
 				if err != nil {
 					return nil, err
@@ -4413,7 +4423,7 @@ func (s *OpenAIGatewayService) buildUpstreamImagesGenerationsRequest(
 	}
 	req.Header.Del("authorization")
 	req.Header.Set("authorization", "Bearer "+token)
-	if req.Header.Get("content-type") == "" {
+	if isDashScope || req.Header.Get("content-type") == "" {
 		req.Header.Set("content-type", "application/json")
 	}
 	if openAIImagesRequestWantsStream(body) {
@@ -4459,7 +4469,10 @@ func (s *OpenAIGatewayService) forwardImagesGenerations(ctx context.Context, c *
 	}
 	originalModel := firstNonEmpty(strings.TrimSpace(gjson.GetBytes(body, "model").String()), "gpt-image-2")
 	upstreamModel := resolveOpenAIForwardModel(account, originalModel, defaultMappedModel)
-	if aliyun.IsBeijingImageEndpoint(account.GetOpenAIBaseURL()) {
+	if account.Platform == PlatformDashScope && !account.SupportsDashScopeRequest("/v1/images/generations", firstNonEmpty(defaultMappedModel, originalModel)) {
+		return nil, nil, &OpenAIImageRequestError{Message: "select an allowed DashScope image generation model"}
+	}
+	if account.Platform == PlatformDashScope || aliyun.IsBeijingImageEndpoint(account.GetOpenAIBaseURL()) {
 		if err := validateAliyunImageRequest(upstreamModel, body); err != nil {
 			return nil, nil, err
 		}
@@ -4488,9 +4501,18 @@ func (s *OpenAIGatewayService) forwardImagesGenerations(ctx context.Context, c *
 	if account.Type != AccountTypeAPIKey {
 		return nil, nil, fmt.Errorf("images generation requires OpenAI API key account")
 	}
-	token, _, err := s.GetAccessToken(ctx, account)
-	if err != nil {
-		return nil, nil, err
+	var token string
+	if account.Platform == PlatformDashScope {
+		token = strings.TrimSpace(account.GetCredential("api_key"))
+		if token == "" {
+			return nil, nil, errors.New("api_key not found in credentials")
+		}
+	} else {
+		var err error
+		token, _, err = s.GetAccessToken(ctx, account)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	upstreamReq, err := s.buildUpstreamImagesGenerationsRequest(ctx, c, account, body, token)
 	if err != nil {
@@ -4554,13 +4576,13 @@ func (s *OpenAIGatewayService) forwardImagesAPIKey(ctx context.Context, c *gin.C
 	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	var imageCount int
 	imageSize := normalizeOpenAIImageSize(gjson.GetBytes(body, "size").String())
-	if aliyun.IsImageModel(model) && aliyun.IsBeijingImageEndpoint(account.GetOpenAIBaseURL()) {
+	if account.Platform == PlatformDashScope || aliyun.IsImageModel(model) && aliyun.IsBeijingImageEndpoint(account.GetOpenAIBaseURL()) {
 		var err error
-		if aliyun.IsNativeImageModel(model) {
+		if account.Platform == PlatformDashScope || aliyun.IsNativeImageModel(model) {
 			if id := gjson.GetBytes(respBody, "request_id").String(); id != "" {
 				resp.Header.Set("x-request-id", id)
 			}
-			respBody, err = dashScopeImageResult(respBody)
+			respBody, err = dashScopeImageResult(model, respBody)
 			if err != nil {
 				return nil, nil, err
 			}

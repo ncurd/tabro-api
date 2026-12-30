@@ -2178,6 +2178,21 @@ export default {
 
     // Accounts
     accounts: {
+      aliyun: {
+        name: 'Alibaba Cloud',
+        mode: 'Connection method',
+        compatible: 'OpenAI compatible',
+        native: 'Native DashScope',
+        compatibleModels: 'Qwen, DeepSeek, Kimi, GLM and other chat models. Workspace endpoints also support compatible image models.',
+        nativeModels: 'Qwen text, image generation, Wan video, speech recognition and synthesis.',
+        both: 'Use one method per account. To use both, add two accounts to the same all-platform group. Switching methods resets the model selection.',
+        compatibleUrl: 'Paste a workspace URL to append /compatible-mode/v1. Use an OpenAI or all-platform group.',
+        nativeUrl: 'Enter the host URL. The gateway selects the native API by model. Use a DashScope or all-platform group.',
+        keyHint: 'Enter a Model Studio API key for this region and workspace.',
+        invalidUrl: 'Use an Alibaba Cloud HTTPS base URL for this protocol, without an API operation or query string.',
+        noTextTest: 'No testable text model is configured. Verify this account using the image, audio or video API.',
+        fixed: 'Saved accounts keep their original protocol. Add another account to use a different one.'
+      },
       media: {
         wanBaseUrlHint: 'HappyWan and Wan 3.0 require a workspace endpoint such as https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com and an API key from the same region. The default DashScope endpoint works for HappyHorse.',
         region: 'Azure region',

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -171,12 +172,12 @@ func (s *ModelPricingPageService) ListAvailablePricing(ctx context.Context, user
 
 		var modelIDs []string
 		var allAccounts []Account
-		if group.Platform == PlatformAll {
+		if group.Platform == PlatformAll || group.Platform == PlatformDashScope {
 			allAccounts, err = s.accountProvider.ListSchedulableByGroupID(ctx, group.ID)
 			if err != nil {
-				return nil, fmt.Errorf("get all-platform model pricing accounts: %w", err)
+				return nil, fmt.Errorf("get model pricing accounts: %w", err)
 			}
-			allAccounts = gatewayEligibleGroupAccounts(&group, allAccounts)
+			allAccounts = pricingEligibleGroupAccounts(&group, allAccounts)
 			modelIDs = gatewayAccountsModelIDs(allAccounts)
 		} else {
 			modelIDs = s.availableModelIDsForGroup(ctx, group)
@@ -190,26 +191,34 @@ func (s *ModelPricingPageService) ListAvailablePricing(ctx context.Context, user
 		models := make([]AvailableModelPricingModel, 0, len(modelIDs))
 		for _, modelID := range modelIDs {
 			priceCtx, priceModel := ctx, modelID
-			if group.Platform == PlatformAll {
+			if group.Platform == PlatformAll || group.Platform == PlatformDashScope {
 				var channels *ChannelService
 				if resolver, ok := s.resolver.(*ModelPricingResolver); ok {
 					channels = resolver.channelService
 				}
-				platform, platformErr := gatewayModelPlatform(ctx, &group, allAccounts, modelID, channels)
-				if platformErr != nil {
-					return nil, fmt.Errorf("get all-platform model channel prices: %w", platformErr)
-				}
-				if platform == "" {
-					continue
-				}
 				effective := group
-				effective.Platform, effective.Hydrated = platform, true
+				if group.Platform == PlatformAll {
+					platform, platformErr := gatewayModelPlatform(ctx, &group, allAccounts, modelID, channels)
+					if platformErr != nil {
+						return nil, fmt.Errorf("get all-platform model channel prices: %w", platformErr)
+					}
+					if platform == "" {
+						continue
+					}
+					effective.Platform = platform
+				}
+				effective.Hydrated = true
 				priceCtx = context.WithValue(ctx, ctxkey.Group, &effective)
 				if channels != nil {
 					if _, channelErr := channels.GetChannelForGroup(priceCtx, group.ID); channelErr != nil {
-						return nil, fmt.Errorf("get all-platform model channel prices: %w", channelErr)
+						return nil, fmt.Errorf("get model channel prices: %w", channelErr)
 					}
 					mapping := channels.ResolveChannelMapping(priceCtx, group.ID, modelID)
+					if group.Platform == PlatformDashScope && !slices.ContainsFunc(allAccounts, func(account Account) bool {
+						return account.IsModelSupported(mapping.MappedModel) && gatewayCatalogueAllowsModel(priceCtx, channels, group.ID, &account, modelID)
+					}) {
+						continue
+					}
 					if mapping.BillingModelSource == BillingModelSourceChannelMapped && mapping.MappedModel != "" {
 						priceModel = mapping.MappedModel
 					}
@@ -281,15 +290,35 @@ func finiteConvertedModelPricing(model AvailableModelPricingModel) bool {
 	return true
 }
 
+func pricingEligibleGroupAccounts(group *Group, accounts []Account) []Account {
+	eligible := gatewayEligibleGroupAccounts(group, accounts)
+	return slices.DeleteFunc(eligible, func(a Account) bool {
+		if a.Platform == PlatformDashScope {
+			return a.Type != AccountTypeAPIKey || (group.Platform != PlatformAll && group.Platform != PlatformDashScope)
+		}
+		return group.Platform == PlatformDashScope
+	})
+}
+
 func (s *ModelPricingPageService) availableModelIDsForGroup(ctx context.Context, group Group) []string {
 	accounts, err := s.accountProvider.ListSchedulableByGroupID(ctx, group.ID)
-	if group.Platform == PlatformAll {
-		return gatewayAccountsModelIDs(gatewayEligibleGroupAccounts(&group, accounts))
+	if group.Platform == PlatformAll || group.Platform == PlatformDashScope {
+		// DashScope is endpoint-specific. Its media defaults alone omit
+		// native chat and images and include workspace-only video models.
+		return gatewayAccountsModelIDs(pricingEligibleGroupAccounts(&group, accounts))
 	}
 	if err != nil || len(accounts) == 0 {
 		return defaultModelIDsForPricingPlatform(group.Platform)
 	}
 	defaultPlatform := pricingDefaultPlatformForGroup(group.Platform, accounts)
+	if defaultPlatform == "aliyun" && group.Platform == PlatformOpenAI {
+		// One account's explicit mapping does not replace other compatible
+		// accounts' region-specific catalogues.
+		if len(accounts) == 1 {
+			return gatewayAccountModelIDs(&accounts[0])
+		}
+		return gatewayAccountsModelIDs(pricingEligibleGroupAccounts(&group, accounts))
+	}
 
 	modelSet := make(map[string]struct{})
 	hasMapping := false
@@ -304,21 +333,6 @@ func (s *ModelPricingPageService) availableModelIDsForGroup(ctx context.Context,
 		}
 	}
 	if !hasMapping {
-		if defaultPlatform == "aliyun" {
-			// A Beijing workspace includes both the shared text catalogue and
-			// regional releases. Keep overseas-only groups on their own list.
-			var baseURL string
-			for i := range accounts {
-				rawURL := accounts[i].GetCredential("base_url")
-				if accounts[i].Type != AccountTypeOAuth && aliyun.IsBeijingTextEndpoint(rawURL) {
-					baseURL = rawURL
-					if aliyun.IsBeijingImageEndpoint(rawURL) {
-						break
-					}
-				}
-			}
-			return aliyun.CompatibleModelIDs(baseURL)
-		}
 		return defaultModelIDsForPricingPlatform(defaultPlatform)
 	}
 

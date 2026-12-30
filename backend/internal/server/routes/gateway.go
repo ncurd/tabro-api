@@ -100,14 +100,14 @@ func RegisterGatewayRoutes(
 		gateway.GET("/responses", h.OpenAIGateway.ResponsesWebSocket)
 		// OpenAI Chat Completions API: auto-route based on group platform
 		gateway.POST("/chat/completions", func(c *gin.Context) {
-			if getGroupPlatform(c) == service.PlatformOpenAI {
+			if platform := getGroupPlatform(c); platform == service.PlatformOpenAI || platform == service.PlatformDashScope {
 				h.OpenAIGateway.ChatCompletions(c)
 				return
 			}
 			h.Gateway.ChatCompletions(c)
 		})
 		gateway.POST("/images/generations", func(c *gin.Context) {
-			if platform := getGroupPlatform(c); platform == "" || platform == service.PlatformOpenAI {
+			if platform := getGroupPlatform(c); platform == "" || platform == service.PlatformOpenAI || platform == service.PlatformDashScope {
 				h.OpenAIGateway.ImagesGenerations(c)
 				return
 			}
@@ -162,14 +162,14 @@ func RegisterGatewayRoutes(
 	r.GET("/responses", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), requireGroupAnthropic, h.OpenAIGateway.ResponsesWebSocket)
 	// OpenAI Chat Completions API（不带v1前缀的别名）— auto-route based on group platform
 	r.POST("/chat/completions", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), middleware.GatewayInvocationIdempotency(middleware.AnthropicErrorWriter), requireGroupAnthropic, func(c *gin.Context) {
-		if getGroupPlatform(c) == service.PlatformOpenAI {
+		if platform := getGroupPlatform(c); platform == service.PlatformOpenAI || platform == service.PlatformDashScope {
 			h.OpenAIGateway.ChatCompletions(c)
 			return
 		}
 		h.Gateway.ChatCompletions(c)
 	})
 	r.POST("/images/generations", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), middleware.GatewayInvocationIdempotency(middleware.AnthropicErrorWriter), requireGroupAnthropic, func(c *gin.Context) {
-		if platform := getGroupPlatform(c); platform == "" || platform == service.PlatformOpenAI {
+		if platform := getGroupPlatform(c); platform == "" || platform == service.PlatformOpenAI || platform == service.PlatformDashScope {
 			h.OpenAIGateway.ImagesGenerations(c)
 			return
 		}

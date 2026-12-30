@@ -33,6 +33,7 @@ import (
 // OpenAIGatewayHandler handles OpenAI API gateway requests
 type OpenAIGatewayHandler struct {
 	gatewayService          *service.OpenAIGatewayService
+	dashScopeSelector       mediaAccountSelector
 	billingCacheService     *service.BillingCacheService
 	apiKeyService           *service.APIKeyService
 	usageRecordWorkerPool   *service.UsageRecordWorkerPool
@@ -62,6 +63,7 @@ func resolveOpenAIMessagesDispatchMappedModel(apiKey *service.APIKey, requestedM
 // NewOpenAIGatewayHandler creates a new OpenAIGatewayHandler
 func NewOpenAIGatewayHandler(
 	gatewayService *service.OpenAIGatewayService,
+	dashScopeSelector *service.GatewayService,
 	concurrencyService *service.ConcurrencyService,
 	billingCacheService *service.BillingCacheService,
 	apiKeyService *service.APIKeyService,
@@ -79,6 +81,7 @@ func NewOpenAIGatewayHandler(
 	}
 	return &OpenAIGatewayHandler{
 		gatewayService:          gatewayService,
+		dashScopeSelector:       dashScopeSelector,
 		billingCacheService:     billingCacheService,
 		apiKeyService:           apiKeyService,
 		usageRecordWorkerPool:   usageRecordWorkerPool,
@@ -573,17 +576,11 @@ func (h *OpenAIGatewayHandler) forwardOpenAIImagesGenerationBody(
 	failedAccountIDs := make(map[int64]struct{})
 	maxAccountSwitches := h.maxAccountSwitches
 	for switchCount := 0; ; switchCount++ {
-		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithScheduler(
-			c.Request.Context(),
-			apiKey.GroupID,
-			"",
-			"",
-			reqModel,
-			failedAccountIDs,
-			service.OpenAIUpstreamTransportHTTPSSE,
+		selection, scheduleDecision, err := h.selectChatOrImageAccount(
+			c.Request.Context(), apiKey, "", reqModel, channelMapping, failedAccountIDs, service.OpenAIUpstreamTransportHTTPSSE, "/v1/images/generations",
 		)
 		if err != nil || selection == nil || selection.Account == nil {
-			h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", "No available compatible OpenAI accounts for image generation", streamStarted)
+			h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", "No available compatible accounts for image generation", streamStarted)
 			return
 		}
 		account := selection.Account
@@ -593,7 +590,7 @@ func (h *OpenAIGatewayHandler) forwardOpenAIImagesGenerationBody(
 			}
 			failedAccountIDs[account.ID] = struct{}{}
 			if switchCount >= maxAccountSwitches {
-				h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", "No available compatible OpenAI accounts for image generation", streamStarted)
+				h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", "No available compatible accounts for image generation", streamStarted)
 				return
 			}
 			continue

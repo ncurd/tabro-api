@@ -55,6 +55,11 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	// 1. Parse Chat Completions request
 	var chatReq apicompat.ChatCompletionsRequest
 	if err := json.Unmarshal(body, &chatReq); err != nil {
+		if account.Platform == PlatformDashScope {
+			invalid := badDashScopeChat("invalid DashScope Chat request")
+			writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", invalid.Error())
+			return nil, invalid
+		}
 		return nil, fmt.Errorf("parse chat completions request: %w", err)
 	}
 	originalModel := chatReq.Model
@@ -104,7 +109,21 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	// still normalize store/stream/instructions/etc.
 	isResponsesShape := !gjson.GetBytes(body, "messages").Exists() && gjson.GetBytes(body, "input").Exists()
 	var nativeModel aliyun.TextModel
-	if !isResponsesShape && account.IsOpenAIApiKey() && aliyun.IsCompatibleBaseURL(account.GetOpenAIBaseURL()) {
+	dashScope := account.Platform == PlatformDashScope
+	if dashScope {
+		target := firstNonEmpty(defaultMappedModel, originalModel)
+		if isResponsesShape || !account.SupportsDashScopeRequest("/v1/chat/completions", target) {
+			err := badDashScopeChat("select an allowed DashScope Chat model and provide messages")
+			writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return nil, err
+		}
+		var known bool
+		nativeModel, known = aliyun.LookupTextModel(upstreamModel)
+		if !known {
+			return nil, errors.New("DashScope model has no documented text capabilities")
+		}
+		upstreamModel = nativeModel.ID
+	} else if !isResponsesShape && account.IsOpenAIApiKey() && aliyun.IsCompatibleBaseURL(account.GetOpenAIBaseURL()) {
 		if entry, ok := aliyun.LookupTextModel(upstreamModel); ok {
 			nativeModel, upstreamModel = entry, entry.ID
 		}
@@ -208,27 +227,34 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 		}
 	}
 
-	// 5. Get access token
-	token, _, err := s.GetAccessToken(ctx, account)
-	if err != nil {
-		return nil, fmt.Errorf("get access token: %w", err)
-	}
-
-	// 6. Build upstream request. The provider stream must outlive cancellation
+	// Build the authenticated request. The provider stream must outlive cancellation
 	// of the downstream request long enough to collect its terminal usage.
 	upstreamCtx, cancelUpstream := detachedCancelableStreamContext(ctx)
 	defer cancelUpstream()
 	var upstreamReq *http.Request
-	if nativeChat {
-		upstreamReq, err = s.buildAliyunChatRequest(upstreamCtx, c, account, nativeModel, body, token, clientStream)
+	if dashScope {
+		upstreamReq, err = s.buildDashScopeChatRequest(upstreamCtx, account, nativeModel, body)
+		var invalid *DashScopeChatRequestError
+		if errors.As(err, &invalid) {
+			writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", invalid.Message)
+			return nil, err
+		}
 	} else {
-		upstreamReq, err = s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, promptCacheKey, false)
+		token, _, tokenErr := s.GetAccessToken(ctx, account)
+		if tokenErr != nil {
+			return nil, fmt.Errorf("get access token: %w", tokenErr)
+		}
+		if nativeChat {
+			upstreamReq, err = s.buildAliyunChatRequest(upstreamCtx, c, account, nativeModel, body, token, clientStream)
+		} else {
+			upstreamReq, err = s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, promptCacheKey, false)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("build upstream request: %w", err)
 	}
 
-	if promptCacheKey != "" {
+	if !dashScope && promptCacheKey != "" {
 		upstreamReq.Header.Set("session_id", generateSessionUUID(promptCacheKey))
 	}
 
@@ -296,15 +322,24 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	// 9. Handle normal response
 	var result *OpenAIForwardResult
 	var handleErr error
+	var dsStream *dashScopeChatStream
+	if dashScope {
+		dsStream = newDashScopeChatStream(resp.Body, originalModel, s.cfg.Gateway.MaxLineSize)
+		resp.Body = dsStream
+		resp.Header.Del("Content-Length")
+	}
 	if clientStream {
 		result, handleErr = s.handleChatStreamingResponse(resp, c, originalModel, billingModel, upstreamModel, includeUsage, nativeChat, startTime)
-	} else if nativeChat && upstreamModel != aliyun.QwenOmniFlash && !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+	} else if nativeChat && !dashScope && upstreamModel != aliyun.QwenOmniFlash && !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
 		result, handleErr = s.handleAliyunChatJSON(resp, c, originalModel, billingModel, upstreamModel, startTime)
 	} else {
 		result, handleErr = s.handleChatBufferedStreamingResponse(resp, c, originalModel, billingModel, upstreamModel, startTime)
 	}
 	if result != nil && nativeChat {
 		result.aliyunPricing = aliyunPricingForRequest(body)
+		if dsStream != nil && result.RequestID == "" {
+			result.RequestID = dsStream.id
+		}
 	}
 
 	// Propagate ServiceTier and ReasoningEffort to result for billing
@@ -403,6 +438,10 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 		}
 	}
 
+	if ds, ok := resp.Body.(*dashScopeChatStream); ok && (!ds.finished || scanner.Err() != nil) {
+		writeChatCompletionsError(c, http.StatusBadGateway, "api_error", "DashScope Chat ended without a complete response")
+		return nil, errors.New("incomplete DashScope Chat response")
+	}
 	finalResponse = reconstructBufferedResponsesResponse(acc, finalResponse, terminalEventType, requestID, "chat_completions")
 	if finalResponse == nil {
 		if fallbackChatResp, ok := extractChatCompletionsResponseFromSSEBody(rawSSEBody.String(), upstreamModel); ok {

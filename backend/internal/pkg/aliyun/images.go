@@ -24,6 +24,60 @@ func IsImageModel(model string) bool {
 	return slices.Contains(imageModels, strings.ToLower(strings.TrimSpace(model))) || IsNativeImageModel(model)
 }
 
+// All supported images have a synchronous DashScope API. Only imageModels
+// also support direct OpenAI-compatible requests.
+func IsDashScopeImageModel(model string) bool {
+	return IsImageModel(model)
+}
+
+// DashScope pay-as-you-go services accept the default shared host or a
+// regional endpoint. Some APIs require a dedicated workspace.
+func dashScopeBeijingEndpoint(rawURL string) (supported, workspace bool) {
+	raw := strings.TrimSpace(rawURL)
+	if raw == "" {
+		return true, false // Default DashScope Beijing host.
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
+		strings.Contains(raw, "#") || strings.HasSuffix(u.Host, ":") || (u.Port() != "" && u.Port() != "443") {
+		return false, false
+	}
+	switch u.EscapedPath() {
+	case "", "/", "/api/v1", "/api/v1/":
+	default:
+		return false, false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, suffix := range []string{".aliyuncs.com", ".aliyuncs.cn"} {
+		if host == "dashscope"+suffix {
+			return true, false
+		}
+		id, ok := strings.CutSuffix(host, ".cn-beijing.maas"+suffix)
+		if ok && id != "" && id != "token-plan" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789-") == "" {
+			return true, id != "trial"
+		}
+	}
+	return false, false
+}
+
+// The older APIs explicitly support the shared Beijing endpoint. The
+// Qwen Image 2.1/3.0 API documents workspace endpoints only.
+func DashScopeImageModelIDs(rawURL string) []string {
+	supported, workspace := dashScopeBeijingEndpoint(rawURL)
+	if !supported {
+		return nil
+	}
+	if workspace {
+		return slices.Concat(imageModels, nativeImageModels)
+	}
+	return slices.Clone(nativeImageModels)
+}
+
+func SupportsDashScopeImageModel(rawURL, model string) bool {
+	supported, workspace := dashScopeBeijingEndpoint(rawURL)
+	return supported && (IsNativeImageModel(model) || workspace && IsDashScopeImageModel(model))
+}
+
 func IsBeijingImageEndpoint(rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.TrimRight(u.Path, "/") != "/compatible-mode/v1" {

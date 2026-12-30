@@ -6,7 +6,7 @@
         @click="toggleDropdown"
         class="cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-dark-500 dark:bg-dark-700"
       >
-        <div class="grid grid-cols-2 gap-1.5">
+        <div class="grid max-h-48 grid-cols-2 gap-1.5 overflow-y-auto">
           <span
             v-for="model in modelValue"
             :key="model"

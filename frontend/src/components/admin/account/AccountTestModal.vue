@@ -41,7 +41,10 @@
         </span>
       </div>
 
-      <div class="space-y-1.5">
+      <div v-if="noAliyunTextModel" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-300" role="status">
+        {{ t('admin.accounts.aliyun.noTextTest') }}
+      </div>
+      <div v-else class="space-y-1.5">
         <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
           {{ t('admin.accounts.selectTestModel') }}
         </label>
@@ -67,7 +70,7 @@
       </div>
 
       <!-- Terminal Output -->
-      <div class="group relative">
+      <div v-if="!noAliyunTextModel" class="group relative">
         <div
           ref="terminalRef"
           class="max-h-[240px] min-h-[120px] overflow-y-auto rounded-xl border border-gray-700 bg-gray-900 p-4 font-mono text-sm dark:border-gray-800 dark:bg-black"
@@ -142,7 +145,7 @@
       </div>
 
       <!-- Test Info -->
-      <div class="flex items-center justify-between px-1 text-xs text-gray-500 dark:text-gray-400">
+      <div v-if="!noAliyunTextModel" class="flex items-center justify-between px-1 text-xs text-gray-500 dark:text-gray-400">
         <div class="flex items-center gap-3">
           <span class="flex items-center gap-1">
             <Icon name="grid" size="sm" :stroke-width="2" />
@@ -215,6 +218,9 @@ import TextArea from '@/components/common/TextArea.vue'
 import { Icon } from '@/components/icons'
 import { useClipboard } from '@/composables/useClipboard'
 import { adminAPI } from '@/api/admin'
+import { aliyunAccountMode, dashScopeEndpointCapabilities } from '@/utils/aliyun'
+import aliyunTextModels from '@/data/aliyunTextModels.json'
+import aliyunDashScopeTextModels from '@/data/aliyunDashScopeTextModels.json'
 import type { Account, ClaudeModel } from '@/types'
 
 const { t } = useI18n()
@@ -248,6 +254,7 @@ const availableModels = ref<ClaudeModel[]>([])
 const selectedModelId = ref('')
 const testPrompt = ref('')
 const loadingModels = ref(false)
+const noAliyunTextModel = ref(false)
 let abortController: AbortController | null = null
 const generatedImages = ref<PreviewImage[]>([])
 const prioritizedGeminiModels = ['gemini-3.1-flash-image', 'gemini-2.5-flash-image', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-3-flash-preview', 'gemini-3-pro-preview']
@@ -269,19 +276,21 @@ const sortTestModels = (models: ClaudeModel[]) => {
   })
 }
 
-// Load available models when modal opens
-watch(
-  () => props.show,
-  async (newVal) => {
-    if (newVal && props.account) {
-      testPrompt.value = ''
-      resetState()
-      await loadAvailableModels()
-    } else {
-      abortStream()
-    }
+// Keep public aliases in the selector and request body. Eligibility and
+// preference follow the actual upstream model, including media-only aliases.
+const aliyunTestModels = (account: Account, models: ClaudeModel[]) => {
+  const native = account.platform === 'dashscope'
+  if (native && !dashScopeEndpointCapabilities(String(account.credentials?.base_url ?? '')).native) return []
+  const allowed = new Set((native ? aliyunDashScopeTextModels : aliyunTextModels).map(id => id.toLowerCase()))
+  const mapping = account.credentials?.model_mapping as Record<string, unknown> | undefined
+  const target = (model: ClaudeModel) => String(mapping?.[model.id] ?? model.id).trim().toLowerCase()
+  const priorities = ['qwen-flash', 'qwen3.7-flash', 'qwen3.5-flash', 'qwen-plus']
+  const rank = (model: ClaudeModel) => {
+    const index = priorities.indexOf(target(model))
+    return index < 0 ? priorities.length : index
   }
-)
+  return models.filter(model => !model.id.includes('*') && allowed.has(target(model))).sort((a, b) => rank(a) - rank(b))
+}
 
 watch(selectedModelId, () => {
   if (supportsGeminiImageTest.value && !testPrompt.value.trim()) {
@@ -289,19 +298,26 @@ watch(selectedModelId, () => {
   }
 })
 
-const loadAvailableModels = async () => {
-  if (!props.account) return
-
+const loadAvailableModels = async (account: Account, signal: AbortSignal) => {
   loadingModels.value = true
-  selectedModelId.value = '' // Reset selection before loading
+  noAliyunTextModel.value = false
+  selectedModelId.value = ''
+  availableModels.value = []
   try {
-    const models = await adminAPI.accounts.getAvailableModels(props.account.id)
-    availableModels.value = props.account.platform === 'gemini' || props.account.platform === 'antigravity'
+    const models = await adminAPI.accounts.getAvailableModels(account.id)
+    if (signal.aborted) return
+    if (aliyunAccountMode(account)) {
+      availableModels.value = aliyunTestModels(account, models)
+      selectedModelId.value = availableModels.value[0]?.id ?? ''
+      noAliyunTextModel.value = !selectedModelId.value
+      return
+    }
+    availableModels.value = account.platform === 'gemini' || account.platform === 'antigravity'
       ? sortTestModels(models)
       : models
     // Default selection by platform
     if (availableModels.value.length > 0) {
-      if (props.account.platform === 'gemini') {
+      if (account.platform === 'gemini') {
         selectedModelId.value = availableModels.value[0].id
       } else {
         // Try to select Sonnet as default, otherwise use first model
@@ -310,12 +326,13 @@ const loadAvailableModels = async () => {
       }
     }
   } catch (error) {
+    if (signal.aborted) return
     console.error('Failed to load available models:', error)
     // Fallback to empty list
     availableModels.value = []
     selectedModelId.value = ''
   } finally {
-    loadingModels.value = false
+    if (!signal.aborted) loadingModels.value = false
   }
 }
 
@@ -338,6 +355,16 @@ const abortStream = () => {
     abortController = null
   }
 }
+
+watch([() => props.show, () => props.account?.id], ([show], _, onCleanup) => {
+  abortStream()
+  if (!show || !props.account) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  testPrompt.value = ''
+  resetState()
+  void loadAvailableModels(props.account, controller.signal)
+}, { immediate: true })
 
 const addLine = (text: string, className: string = 'text-gray-300') => {
   outputLines.value.push({ text, class: className })

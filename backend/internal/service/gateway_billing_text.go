@@ -406,7 +406,18 @@ func (s *OpenAIGatewayService) validateCentralOpenAIBound(ctx context.Context, a
 	executable := reserved
 	if path == "/v1/chat/completions" {
 		entry, ok := aliyun.LookupTextModel(model)
-		if !ok || !account.IsOpenAIApiKey() || !aliyun.IsCompatibleBaseURL(account.GetOpenAIBaseURL()) {
+		if account.Platform == PlatformDashScope {
+			// The final native wire payload keeps all limits under parameters.
+			// Never accept a client-facing cap in place of the supplier cap.
+			if !ok || account.Type != AccountTypeAPIKey || !aliyun.SupportsDashScopeTextModel(account.GetCredential("base_url"), model) {
+				return errors.New("unrecognized DashScope chat upstream")
+			}
+			var params map[string]json.RawMessage
+			if json.Unmarshal(payload["parameters"], &params) != nil {
+				return errors.New("missing DashScope chat parameters")
+			}
+			payload = params
+		} else if !ok || !account.IsOpenAIApiKey() || !aliyun.IsCompatibleBaseURL(account.GetOpenAIBaseURL()) {
 			return errors.New("unrecognized native chat upstream")
 		}
 		field = entry.ChatLimitField()

@@ -45,6 +45,13 @@ func gatewayPriceFilter(models []string) (map[string]bool, error) {
 
 func gatewayPricePath(platform, target string) string {
 	id := strings.ToLower(strings.TrimSpace(target))
+	if platform == PlatformDashScope {
+		// Price aliases by the actual target protocol. Legacy custom voice
+		// deployments without a known ID retain the speech fallback below.
+		if path := dashScopeModelPath(id); path != "" {
+			return path
+		}
+	}
 	switch {
 	case platform == PlatformVolcengineArk || isDashScopeVideoModel(id):
 		return "/v1/videos/generations"
@@ -88,7 +95,7 @@ func (s *ModelPricingPageService) gatewayPriceRoutes(ctx context.Context, key *A
 		if err != nil {
 			return nil, err
 		}
-		accounts = gatewayEligibleGroupAccounts(group, accounts)
+		accounts = pricingEligibleGroupAccounts(group, accounts)
 		candidates = append(candidates, GatewayRoutingCandidate{Group: group, Accounts: accounts})
 		for i := range accounts {
 			account := &accounts[i]
@@ -111,6 +118,9 @@ func (s *ModelPricingPageService) gatewayPriceRoutes(ctx context.Context, key *A
 					target = firstNonEmpty(channels.ResolveChannelMapping(catalogueCtx, group.ID, model).MappedModel, model)
 				}
 				path := gatewayPricePath(account.Platform, account.GetMappedModel(target))
+				if account.Platform == PlatformDashScope && !account.SupportsDashScopeRequest(path, target) {
+					continue
+				}
 				if prior, ok := paths[model]; ok && prior != path {
 					// A cross-protocol alias has no single safe display price.
 					paths[model] = ""

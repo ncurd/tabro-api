@@ -28,6 +28,12 @@
 
       <!-- API Key fields (only for apikey type) -->
       <div v-if="account.type === 'apikey'" class="space-y-4">
+        <div v-if="aliyunMode" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-700" data-testid="aliyun-saved-mode">
+          <div class="text-sm font-medium text-gray-900 dark:text-white">
+            {{ t('admin.accounts.aliyun.name') }} · {{ t(aliyunMode === 'openai' ? 'admin.accounts.aliyun.compatible' : 'admin.accounts.aliyun.native') }}
+          </div>
+          <p class="input-hint">{{ t('admin.accounts.aliyun.fixed') }}</p>
+        </div>
         <div v-if="account.platform === 'azure_speech'">
           <label class="input-label">{{ t('admin.accounts.media.region') }}</label>
           <input v-model="editMediaRegion" type="text" required class="input" placeholder="eastus" />
@@ -38,7 +44,8 @@
             v-model="editBaseUrl"
             type="text"
             class="input"
-            :placeholder="accountDefaultBaseURL(account.platform)"
+            :placeholder="defaultBaseUrl"
+            data-testid="account-base-url"
           />
           <p class="input-hint">{{ baseUrlHint }}</p>
           <p v-if="account.platform === 'dashscope'" class="input-hint">{{ t('admin.accounts.media.wanBaseUrlHint') }}</p>
@@ -50,7 +57,7 @@
             type="password"
             class="input font-mono"
             :placeholder="
-              isMediaPlatform(account.platform)
+              aliyunMode || isMediaPlatform(account.platform)
                 ? 'API Key'
                 : account.platform === 'openai'
                 ? 'sk-proj-...'
@@ -134,7 +141,7 @@
 
             <!-- Whitelist Mode -->
             <div v-if="modelRestrictionMode === 'whitelist'">
-              <ModelWhitelistSelector v-model="allowedModels" :platform="account?.platform || 'anthropic'" :account-type="account.type" :base-url="editBaseUrl" />
+              <ModelWhitelistSelector v-model="allowedModels" :platform="catalogPlatform" :account-type="account.type" :base-url="catalogUrl" />
               <p class="text-xs text-gray-500 dark:text-gray-400">
                 {{ t('admin.accounts.selectedModels', { count: allowedModels.length }) }}
                 <span v-if="allowedModels.length === 0">{{
@@ -235,7 +242,7 @@
             </button>
 
               <!-- Quick Add Buttons -->
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
                 <button
                   v-for="preset in presetMappings"
                   :key="preset.label"
@@ -523,7 +530,7 @@
             </button>
 
             <!-- Quick Add Buttons -->
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
               <button
                 v-for="preset in presetMappings"
                 :key="'oauth-' + preset.label"
@@ -1838,6 +1845,7 @@
 </template>
 
 <script setup lang="ts">
+import { aliyunAccountMode, aliyunEndpoint, isAliyunBaseUrl } from '@/utils/aliyun'
 import { accountDefaultBaseURL, isMediaPlatform } from '@/utils/mediaPlatforms'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -1892,6 +1900,7 @@ const authStore = useAuthStore()
 
 // Platform-specific hint for Base URL
 const baseUrlHint = computed(() => {
+  if (aliyunMode.value) return t(aliyunMode.value === 'openai' ? 'admin.accounts.aliyun.compatibleUrl' : 'admin.accounts.aliyun.nativeUrl')
   if (props.account && isMediaPlatform(props.account.platform)) return t('admin.accounts.media.baseUrlHint')
   if (!props.account) return t('admin.accounts.baseUrlHint')
   if (props.account.platform === 'openai') return t('admin.accounts.openai.baseUrlHint')
@@ -2048,7 +2057,14 @@ const isOpenAIModelRestrictionDisabled = computed(() =>
 )
 
 // Computed: current preset mappings based on platform
-const presetMappings = computed(() => getPresetMappingsByPlatform(props.account?.platform || 'anthropic', props.account?.type, editBaseUrl.value))
+const aliyunMode = computed(() => aliyunAccountMode(props.account))
+const catalogPlatform = computed(() => aliyunMode.value === 'openai' ? 'aliyun' : props.account?.platform || 'anthropic')
+const catalogUrl = computed(() => {
+  const raw = editBaseUrl.value.trim()
+  if (!aliyunMode.value) return raw
+  return aliyunEndpoint(aliyunMode.value, raw) ?? raw
+})
+const presetMappings = computed(() => getPresetMappingsByPlatform(catalogPlatform.value, props.account?.type, catalogUrl.value))
 const tempUnschedPresets = computed(() => [
   {
     label: t('admin.accounts.tempUnschedulable.presets.overloadLabel'),
@@ -2080,7 +2096,9 @@ const tempUnschedPresets = computed(() => [
 ])
 
 // Computed: default base URL based on platform
-const defaultBaseUrl = computed(() => accountDefaultBaseURL(props.account?.platform || 'anthropic'))
+const defaultBaseUrl = computed(() => aliyunMode.value
+  ? aliyunEndpoint(aliyunMode.value)!
+  : accountDefaultBaseURL(props.account?.platform || 'anthropic'))
 
 const mixedChannelWarningMessageText = computed(() => {
   if (mixedChannelWarningDetails.value) {
@@ -2864,7 +2882,16 @@ const handleSubmit = async () => {
     // For apikey type, handle credentials update
     if (props.account.type === 'apikey') {
       const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
-      const newBaseUrl = editBaseUrl.value.trim() || defaultBaseUrl.value
+      const rawUrl = editBaseUrl.value.trim()
+      const mode = aliyunMode.value
+      // Preserve saved custom proxy endpoints. Never apply the ordinary OpenAI
+      // fallback host to a saved Model Studio key when the field is cleared.
+      if (mode && rawUrl !== currentCredentials.base_url &&
+          (mode === 'openai' || isAliyunBaseUrl(rawUrl)) && !aliyunEndpoint(mode, rawUrl)) {
+        appStore.showError(t('admin.accounts.aliyun.invalidUrl'))
+        return
+      }
+      const newBaseUrl = catalogUrl.value || defaultBaseUrl.value
       const shouldApplyModelMapping = !(props.account.platform === 'openai' && openaiPassthroughEnabled.value)
 
       // Always update credentials for apikey type to handle model mapping changes

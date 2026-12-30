@@ -714,7 +714,7 @@ func azureSpeechBatchEndpoint(account *Account) string {
 
 func dashScopeBaseURL(account *Account) string {
 	if baseURL := strings.TrimSpace(account.GetCredential("base_url")); baseURL != "" {
-		return strings.TrimRight(baseURL, "/")
+		return strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/api/v1")
 	}
 	return "https://dashscope.aliyuncs.com"
 }
@@ -731,11 +731,14 @@ func supportsHappyWanEndpoint(account *Account) bool {
 		return true
 	}
 	prefix, ok := strings.CutSuffix(strings.ToLower(u.Hostname()), ".maas.aliyuncs.com")
+	if !ok {
+		prefix, ok = strings.CutSuffix(strings.ToLower(u.Hostname()), ".maas.aliyuncs.cn")
+	}
 	if !ok || u.Scheme != "https" || u.Path != "" {
 		return false
 	}
 	workspace, region, ok := strings.Cut(prefix, ".")
-	return ok && workspace != "" && region != "" && !strings.Contains(region, ".")
+	return ok && workspace != "" && workspace != "trial" && workspace != "token-plan" && region != "" && !strings.Contains(region, ".")
 }
 
 func arkBaseURL(account *Account) string {

@@ -378,7 +378,7 @@ func (s *OpenAIGatewayService) ForwardImagesEdits(ctx context.Context, c *gin.Co
 	if err := mapped.SetModel(resolveOpenAIForwardModel(account, request.Model, channelModel)); err != nil {
 		return nil, err
 	}
-	if aliyun.IsImageModel(mapped.Model) && aliyun.IsBeijingImageEndpoint(account.GetOpenAIBaseURL()) {
+	if account.Platform == PlatformDashScope || aliyun.IsImageModel(mapped.Model) && aliyun.IsBeijingImageEndpoint(account.GetOpenAIBaseURL()) {
 		return nil, &OpenAIImageRequestError{Message: "use /images/generations with this model. Qwen Image 2.1 supports the image field for image inputs"}
 	}
 	if err := ValidateBillingImageRequest(ctx, mapped.MetadataBody); err != nil {

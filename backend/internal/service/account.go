@@ -558,7 +558,7 @@ func resolveRequestedModelInMapping(mapping map[string]string, requestedModel st
 // IsModelSupported 检查模型是否在 model_mapping 中（支持通配符）
 // 未配置映射时仍需满足供应商的接入点要求。
 func (a *Account) IsModelSupported(requestedModel string) bool {
-	if a.Platform == PlatformDashScope && IsHappyWanModel(a.GetMappedModel(requestedModel)) && !supportsHappyWanEndpoint(a) {
+	if a.Platform == PlatformDashScope && !a.supportsDashScopeEndpoint(a.GetMappedModel(requestedModel)) {
 		return false
 	}
 	mapping := a.GetModelMapping()

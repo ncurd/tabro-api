@@ -16,7 +16,8 @@ const happyWanWorkspace = "https://workspace.cn-beijing.maas.aliyuncs.com"
 
 func TestHappyWanCatalogAndWorkspaceRouting(t *testing.T) {
 	workspace := routingTestCandidate(3, PlatformDashScope)
-	workspace.Accounts[0].Credentials = map[string]any{"base_url": happyWanWorkspace + "/"}
+	workspace.Accounts[0].Credentials = map[string]any{"base_url": happyWanWorkspace + "/api/v1/"}
+	require.Equal(t, happyWanWorkspace, dashScopeBaseURL(&workspace.Accounts[0]))
 	ark := routingTestCandidate(1, PlatformVolcengineArk)
 	shared := routingTestCandidate(2, PlatformDashScope)
 	s := &APIKeyService{groupRepo: &gatewayRoutingGroupsStub{candidates: []GatewayRoutingCandidate{ark, shared, workspace}}}
@@ -34,7 +35,7 @@ func TestHappyWanCatalogAndWorkspaceRouting(t *testing.T) {
 		require.Equal(t, PlatformDashScope, platform)
 	}
 	require.False(t, IsHappyWanModel("happywan-preview"))
-	for _, base := range []string{"", "https://dashscope.aliyuncs.com", "https://dashscope-intl.aliyuncs.com", "https://cn-beijing.maas.aliyuncs.com", happyWanWorkspace + "/api/v1"} {
+	for _, base := range []string{"", "https://dashscope.aliyuncs.com", "https://dashscope-intl.aliyuncs.com", "https://cn-beijing.maas.aliyuncs.com", happyWanWorkspace + "/compatible-mode/v1", "https://token-plan.cn-beijing.maas.aliyuncs.com"} {
 		account := &Account{Platform: PlatformDashScope, Credentials: map[string]any{"base_url": base, "model_mapping": map[string]any{"movie": "happywan", "speech": "qwen3-asr-flash"}}}
 		require.False(t, account.IsModelSupported("movie"), base)
 		require.True(t, account.IsModelSupported("speech"), base)

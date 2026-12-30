@@ -73,7 +73,7 @@
         <div class="mt-2 flex flex-wrap gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-700" data-tour="account-form-platform">
           <button
             type="button"
-            @click="form.platform = 'anthropic'"
+            @click="selectProvider('anthropic')"
             :class="[
               'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
               form.platform === 'anthropic'
@@ -86,10 +86,10 @@
           </button>
           <button
             type="button"
-            @click="form.platform = 'openai'"
+            @click="selectProvider('openai')"
             :class="[
               'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'openai'
+              form.platform === 'openai' && !aliyunMode
                 ? 'bg-white text-green-600 shadow-sm dark:bg-dark-600 dark:text-green-400'
                 : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
             ]"
@@ -111,7 +111,7 @@
           </button>
           <button
             type="button"
-            @click="form.platform = 'gemini'"
+            @click="selectProvider('gemini')"
             :class="[
               'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
               form.platform === 'gemini'
@@ -136,7 +136,7 @@
           </button>
           <button
             type="button"
-            @click="form.platform = 'antigravity'"
+            @click="selectProvider('antigravity')"
             :class="[
               'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
               form.platform === 'antigravity'
@@ -148,10 +148,23 @@
             Antigravity
           </button>
           <button
-            v-for="platform in mediaPlatformOptions"
+            type="button"
+            data-testid="provider-aliyun"
+            :aria-pressed="!!aliyunMode"
+            class="flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 py-2.5 text-sm font-medium transition-all"
+            :class="aliyunMode
+              ? 'bg-white text-orange-600 shadow-sm dark:bg-dark-600 dark:text-orange-400'
+              : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'"
+            @click="selectAliyun(aliyunMode || 'openai')"
+          >
+            <Icon name="cloud" size="sm" />
+            {{ t('admin.accounts.aliyun.name') }}
+          </button>
+          <button
+            v-for="platform in otherMediaPlatforms"
             :key="platform.value"
             type="button"
-            @click="form.platform = platform.value"
+            @click="selectProvider(platform.value)"
             :class="[
               'flex flex-1 items-center justify-center rounded-md px-4 py-2.5 text-sm font-medium transition-all',
               form.platform === platform.value
@@ -161,6 +174,34 @@
           >{{ platform.label }}</button>
         </div>
       </div>
+
+      <fieldset v-if="aliyunMode" class="space-y-2" data-testid="aliyun-protocol">
+        <legend class="input-label">{{ t('admin.accounts.aliyun.mode') }}</legend>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label
+            v-for="mode in aliyunModes"
+            :key="mode"
+            class="flex cursor-pointer items-start gap-3 rounded-lg border-2 p-3"
+            :class="aliyunMode === mode
+              ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
+              : 'border-gray-200 hover:border-primary-300 dark:border-dark-600'"
+          >
+            <input
+              type="radio" name="aliyun-protocol" :value="mode" :checked="aliyunMode === mode"
+              class="mt-1 text-primary-600 focus:ring-primary-500" @change="selectAliyun(mode)"
+            />
+            <span>
+              <span class="block text-sm font-medium text-gray-900 dark:text-white">
+                {{ t(mode === 'openai' ? 'admin.accounts.aliyun.compatible' : 'admin.accounts.aliyun.native') }}
+              </span>
+              <span class="mt-1 block text-xs text-gray-600 dark:text-gray-300">
+                {{ t(mode === 'openai' ? 'admin.accounts.aliyun.compatibleModels' : 'admin.accounts.aliyun.nativeModels') }}
+              </span>
+            </span>
+          </label>
+        </div>
+        <p class="input-hint">{{ t('admin.accounts.aliyun.both') }}</p>
+      </fieldset>
 
       <!-- Account Type Selection (Anthropic) -->
       <div v-if="form.platform === 'anthropic'">
@@ -260,7 +301,7 @@
       </div>
 
       <!-- Account Type Selection (OpenAI) -->
-      <div v-if="form.platform === 'openai'">
+      <div v-if="form.platform === 'openai' && !aliyunMode">
         <label class="input-label">{{ t('admin.accounts.accountType') }}</label>
         <div class="mt-2 grid grid-cols-2 gap-3" data-tour="account-form-type">
           <button
@@ -871,9 +912,12 @@
             v-model="apiKeyBaseUrl"
             type="text"
             class="input"
-            :placeholder="accountDefaultBaseURL(form.platform)"
+            :placeholder="aliyunMode ? aliyunEndpoint(aliyunMode) : accountDefaultBaseURL(form.platform)"
+            data-testid="account-base-url"
+            @blur="normalizeAliyunUrl"
           />
-          <p class="input-hint">{{ baseUrlHint }}</p>
+          <p v-if="aliyunMode && !aliyunUrl" class="input-hint text-red-600" role="alert">{{ t('admin.accounts.aliyun.invalidUrl') }}</p>
+          <p v-else class="input-hint">{{ baseUrlHint }}</p>
           <p v-if="form.platform === 'dashscope'" class="input-hint">{{ t('admin.accounts.media.wanBaseUrlHint') }}</p>
         </div>
         <div>
@@ -884,7 +928,7 @@
             required
             class="input font-mono"
             :placeholder="
-              isMediaPlatform(form.platform)
+              aliyunMode || isMediaPlatform(form.platform)
                 ? 'API Key'
                 : form.platform === 'openai'
                 ? 'sk-proj-...'
@@ -976,7 +1020,7 @@
 
             <!-- Whitelist Mode -->
             <div v-if="modelRestrictionMode === 'whitelist'">
-              <ModelWhitelistSelector v-model="allowedModels" :platform="form.platform" :account-type="form.type" :base-url="apiKeyBaseUrl" />
+              <ModelWhitelistSelector v-model="allowedModels" :platform="catalogPlatform" :account-type="form.type" :base-url="catalogUrl" />
               <p class="text-xs text-gray-500 dark:text-gray-400">
                 {{ t('admin.accounts.selectedModels', { count: allowedModels.length }) }}
                 <span v-if="allowedModels.length === 0">{{
@@ -1077,7 +1121,7 @@
             </button>
 
               <!-- Quick Add Buttons -->
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
                 <button
                   v-for="preset in presetMappings"
                   :key="preset.label"
@@ -1641,7 +1685,7 @@
 
           <!-- Whitelist Mode -->
           <div v-if="modelRestrictionMode === 'whitelist'">
-            <ModelWhitelistSelector v-model="allowedModels" :platform="form.platform" :account-type="form.type" :base-url="apiKeyBaseUrl" />
+            <ModelWhitelistSelector v-model="allowedModels" :platform="catalogPlatform" :account-type="form.type" :base-url="catalogUrl" />
             <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.selectedModels', { count: allowedModels.length }) }}
               <span v-if="allowedModels.length === 0">{{
@@ -1715,7 +1759,7 @@
             </button>
 
             <!-- Quick Add Buttons -->
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap gap-2 max-h-48 overflow-y-auto">
               <button
                 v-for="preset in presetMappings"
                 :key="'oauth-' + preset.label"
@@ -2333,7 +2377,7 @@
 
       <!-- OpenAI 自动透传开关（OAuth/API Key） -->
       <div
-        v-if="form.platform === 'openai'"
+        v-if="form.platform === 'openai' && !aliyunMode"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2363,7 +2407,7 @@
 
       <!-- OpenAI WS Mode 三态（off/ctx_pool/passthrough） -->
       <div
-        v-if="form.platform === 'openai' && (accountCategory === 'oauth-based' || accountCategory === 'apikey')"
+        v-if="form.platform === 'openai' && !aliyunMode && (accountCategory === 'oauth-based' || accountCategory === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2953,6 +2997,7 @@ import {
   type OpenAIWSMode
 } from '@/utils/openaiWsMode'
 import OAuthAuthorizationFlow from './OAuthAuthorizationFlow.vue'
+import { aliyunEndpoint, type AliyunMode } from '@/utils/aliyun'
 import { accountDefaultBaseURL, isMediaPlatform, mediaPlatformOptions } from '@/utils/mediaPlatforms'
 
 // Type for exposed OAuthAuthorizationFlow component
@@ -2980,6 +3025,7 @@ const oauthStepTitle = computed(() => {
 
 // Platform-specific hints for API Key type
 const baseUrlHint = computed(() => {
+  if (aliyunMode.value) return t(aliyunMode.value === 'openai' ? 'admin.accounts.aliyun.compatibleUrl' : 'admin.accounts.aliyun.nativeUrl')
   if (isMediaPlatform(form.platform)) return t('admin.accounts.media.baseUrlHint')
   if (form.platform === 'openai') return t('admin.accounts.openai.baseUrlHint')
   if (form.platform === 'gemini') return t('admin.accounts.gemini.baseUrlHint')
@@ -2987,6 +3033,7 @@ const baseUrlHint = computed(() => {
 })
 
 const apiKeyHint = computed(() => {
+  if (aliyunMode.value) return t('admin.accounts.aliyun.keyHint')
   if (isMediaPlatform(form.platform)) return t('admin.accounts.media.apiKeyHint')
   if (form.platform === 'openai') return t('admin.accounts.openai.apiKeyHint')
   if (form.platform === 'gemini') return t('admin.accounts.gemini.apiKeyHint')
@@ -3248,7 +3295,30 @@ const geminiHelpLinks = {
 }
 
 // Computed: current preset mappings based on platform
-const presetMappings = computed(() => getPresetMappingsByPlatform(form.platform, form.type, apiKeyBaseUrl.value))
+const otherMediaPlatforms = mediaPlatformOptions.filter(option => option.value !== 'dashscope')
+const aliyunModes: AliyunMode[] = ['openai', 'dashscope']
+const aliyunMode = ref<AliyunMode>()
+const aliyunUrl = computed(() => aliyunMode.value && aliyunEndpoint(aliyunMode.value, apiKeyBaseUrl.value))
+const catalogPlatform = computed(() => aliyunMode.value === 'openai' ? 'aliyun' : form.platform)
+const catalogUrl = computed(() => aliyunUrl.value ?? apiKeyBaseUrl.value)
+const presetMappings = computed(() => getPresetMappingsByPlatform(catalogPlatform.value, form.type, catalogUrl.value))
+
+function selectProvider(platform: AccountPlatform) {
+  if (aliyunMode.value) apiKeyValue.value = ''
+  aliyunMode.value = undefined
+  form.platform = platform
+}
+
+function selectAliyun(mode: AliyunMode) {
+  if (mode === aliyunMode.value) return
+  if (!aliyunMode.value) apiKeyValue.value = ''
+  aliyunMode.value = mode
+  form.platform = mode
+}
+
+function normalizeAliyunUrl() {
+  if (aliyunUrl.value) apiKeyBaseUrl.value = aliyunUrl.value
+}
 const tempUnschedPresets = computed(() => [
   {
     label: t('admin.accounts.tempUnschedulable.presets.overloadLabel'),
@@ -3343,7 +3413,7 @@ watch(
         .then(profiles => { tlsFingerprintProfiles.value = profiles.map(p => ({ id: p.id, name: p.name })) })
         .catch(() => { tlsFingerprintProfiles.value = [] })
       // Modal opened - fill related models
-      allowedModels.value = [...getModelsByPlatform(form.platform, form.type, apiKeyBaseUrl.value)]
+      allowedModels.value = [...getModelsByPlatform(catalogPlatform.value, form.type, catalogUrl.value)]
       // Antigravity: 默认使用映射模式并填充默认映射
       if (form.platform === 'antigravity') {
         antigravityModelRestrictionMode.value = 'mapping'
@@ -3387,11 +3457,26 @@ watch(
 
 // Reset platform-specific settings when platform changes
 watch(
-  () => form.platform,
-  (newPlatform) => {
-    // Reset base URL based on platform
-    apiKeyBaseUrl.value = accountDefaultBaseURL(newPlatform)
-    if (isMediaPlatform(newPlatform)) {
+  [() => form.platform, aliyunMode],
+  ([newPlatform, mode], [, previousMode]) => {
+    if (mode || previousMode) {
+      // Keep only compatible groups. Each protocol owns its whitelist and mappings.
+      form.group_ids = form.group_ids.filter(id => props.groups.some(group =>
+        group.id === id && (group.platform === 'all' || group.platform === newPlatform)))
+      modelRestrictionMode.value = 'whitelist'
+      openaiPassthroughEnabled.value = false
+      openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
+      if (!mode) {
+        accountCategory.value = 'oauth-based'
+        form.type = 'oauth'
+      }
+    }
+    if (mode && previousMode) {
+      apiKeyBaseUrl.value = aliyunEndpoint(mode, apiKeyBaseUrl.value) ?? apiKeyBaseUrl.value
+    } else {
+      apiKeyBaseUrl.value = mode ? aliyunEndpoint(mode)! : accountDefaultBaseURL(newPlatform)
+    }
+    if (mode || isMediaPlatform(newPlatform)) {
       accountCategory.value = 'apikey'
       form.type = 'apikey'
     }
@@ -3484,21 +3569,21 @@ const handleSelectGeminiOAuthType = (oauthType: 'code_assist' | 'google_one' | '
 
 // Auto-fill related models when switching to whitelist mode, platform, or account type.
 watch(
-  [modelRestrictionMode, () => form.platform, () => form.type],
+  [modelRestrictionMode, () => form.platform, () => form.type, aliyunMode],
   ([newMode]) => {
     if (newMode === 'whitelist') {
-      allowedModels.value = [...getModelsByPlatform(form.platform, form.type, apiKeyBaseUrl.value)]
+      allowedModels.value = [...getModelsByPlatform(catalogPlatform.value, form.type, catalogUrl.value)]
     }
   }
 )
 
 // Follow a changed provider only while the selection is still the untouched
 // default list. Existing custom selections must survive edits to the base URL.
-watch(apiKeyBaseUrl, (baseUrl, previousBaseUrl) => {
+watch(catalogUrl, (baseUrl, previousBaseUrl) => {
   if (form.type !== 'apikey' || modelRestrictionMode.value !== 'whitelist') return
-  const previousModels = getModelsByPlatform(form.platform, form.type, previousBaseUrl)
+  const previousModels = getModelsByPlatform(catalogPlatform.value, form.type, previousBaseUrl)
   if (allowedModels.value.length === previousModels.length && allowedModels.value.every((model, index) => model === previousModels[index])) {
-    allowedModels.value = [...getModelsByPlatform(form.platform, form.type, baseUrl)]
+    allowedModels.value = [...getModelsByPlatform(catalogPlatform.value, form.type, baseUrl)]
   }
 })
 
@@ -3784,6 +3869,7 @@ const resetForm = () => {
   step.value = 1
   form.name = ''
   form.notes = ''
+  aliyunMode.value = undefined
   form.platform = 'anthropic'
   form.type = 'oauth'
   form.credentials = {}
@@ -4090,6 +4176,11 @@ const handleSubmit = async () => {
     return
   }
 
+  if (aliyunMode.value && !aliyunUrl.value) {
+    appStore.showError(t('admin.accounts.aliyun.invalidUrl'))
+    return
+  }
+  normalizeAliyunUrl()
   // Determine default base URL based on platform
   const defaultBaseUrl = accountDefaultBaseURL(form.platform)
 

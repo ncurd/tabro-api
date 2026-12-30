@@ -2183,6 +2183,21 @@ export default {
       }
     },
     "accounts": {
+      "aliyun": {
+        "name": "阿里云",
+        "mode": "接入方式",
+        "compatible": "OpenAI 兼容",
+        "native": "DashScope 原生",
+        "compatibleModels": "千问、DeepSeek、Kimi、GLM 等对话模型，工作空间还支持兼容的图片模型。",
+        "nativeModels": "千问文本、图片生成、万相视频、语音识别和合成。",
+        "both": "每个账号使用一种接入方式。两种都要用时，分别添加账号，可加入同一个全平台分组。切换方式会重置模型选择。",
+        "compatibleUrl": "可粘贴业务空间地址，系统会补上 /compatible-mode/v1。使用 OpenAI 或全平台分组。",
+        "nativeUrl": "填写服务根地址。系统会按模型选择对应的原生接口。使用 DashScope 或全平台分组。",
+        "keyHint": "填写与地域和业务空间匹配的阿里云百炼 API Key。",
+        "invalidUrl": "请填写与接入方式匹配的阿里云 HTTPS 服务地址，不要包含具体接口或查询参数。",
+        "noTextTest": "此账号没有可用于连接测试的文本模型。请通过对应的图片、音频或视频接口验证。",
+        "fixed": "已保存的账号保留原接入方式。使用另一种方式时请添加账号。"
+      },
       "media": {
         "wanBaseUrlHint": "HappyWan 和 Wan 3.0 需填写业务空间专属地址，例如 https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com，并使用同地域的 API Key。HappyHorse 可使用默认 DashScope 地址。",
         "baseUrlHint": "填写账号所在区域的服务地址。DashScope 填写域名根地址，Ark 地址包含 /api/v3。",

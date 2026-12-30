@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyun"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -155,9 +156,7 @@ func createTestPayload(modelID string) (map[string]any, error) {
 	}, nil
 }
 
-// TestAccountConnection tests an account's connection by sending a test request
-// All account types use full Claude Code client characteristics, only auth header differs
-// modelID is optional - if empty, defaults to claude.DefaultTestModel
+// TestAccountConnection uses the account's upstream protocol and default test model.
 func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string) error {
 	ctx := c.Request.Context()
 
@@ -168,7 +167,7 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	}
 
 	// Route to platform-specific test method
-	if account.IsOpenAI() {
+	if account.IsOpenAI() || account.Platform == PlatformDashScope {
 		return s.testOpenAIAccountConnection(c, account, modelID)
 	}
 
@@ -421,14 +420,19 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account *Account, modelID string) error {
 	ctx := c.Request.Context()
 
-	// Default to openai.DefaultTestModel for OpenAI testing
-	testModelID := modelID
-	if testModelID == "" {
-		testModelID = openai.DefaultTestModel
+	var chatModel aliyun.TextModel
+	var testModelID string
+	dashScope := account.Platform == PlatformDashScope
+	if dashScope || account.IsOpenAIApiKey() && aliyun.IsCompatibleBaseURL(account.GetOpenAIBaseURL()) {
+		var err error
+		chatModel, err = aliyunAccountTestModel(account, strings.TrimSpace(modelID))
+		if err != nil {
+			return s.sendErrorAndEnd(c, err.Error())
+		}
+		testModelID = chatModel.ID
+	} else {
+		testModelID = account.GetMappedModel(firstNonEmpty(modelID, openai.DefaultTestModel))
 	}
-
-	// Match the production account mapping before applying OAuth-only migration.
-	testModelID = account.GetMappedModel(testModelID)
 
 	// Determine authentication method and API URL
 	var authToken string
@@ -436,7 +440,17 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	var isOAuth bool
 	var chatgptAccountID string
 
-	if account.IsOAuth() {
+	if dashScope {
+		authToken = account.GetCredential("api_key")
+		if authToken == "" {
+			return s.sendErrorAndEnd(c, "No DashScope API key available")
+		}
+		base, err := s.validateUpstreamBaseURL(dashScopeBaseURL(account))
+		if err != nil {
+			return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid DashScope base URL: %s", err))
+		}
+		apiURL = dashScopeChatURL(base, testModelID)
+	} else if account.IsOAuth() {
 		isOAuth = true
 		// OAuth - use Bearer token with ChatGPT internal API
 		authToken = account.GetOpenAIAccessToken()
@@ -462,7 +476,12 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		if err != nil {
 			return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid base URL: %s", err.Error()))
 		}
-		apiURL = strings.TrimSuffix(normalizedBaseURL, "/") + "/responses"
+		if chatModel.ID != "" {
+			base := strings.TrimSuffix(strings.TrimRight(normalizedBaseURL, "/"), "/chat/completions")
+			apiURL = strings.TrimSuffix(buildOpenAIResponsesURL(base), "/responses") + "/chat/completions"
+		} else {
+			apiURL = strings.TrimSuffix(normalizedBaseURL, "/") + "/responses"
+		}
 	} else {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Unsupported account type: %s", account.Type))
 	}
@@ -474,9 +493,24 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.Flush()
 
-	// Create OpenAI Responses API payload
-	payload := createOpenAITestPayload(testModelID, isOAuth)
+	var payload map[string]any
+	if chatModel.ID != "" {
+		payload = map[string]any{
+			"model": testModelID, "stream": true,
+			"messages":                 []map[string]string{{"role": "user", "content": "hi"}},
+			chatModel.ChatLimitField(): 16,
+		}
+	} else {
+		payload = createOpenAITestPayload(testModelID, isOAuth)
+	}
 	payloadBytes, _ := json.Marshal(payload)
+	if dashScope {
+		var err error
+		payloadBytes, err = dashScopeChatBody(chatModel, payloadBytes)
+		if err != nil {
+			return s.sendErrorAndEnd(c, err.Error())
+		}
+	}
 
 	// Send test_start event
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
@@ -489,6 +523,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// Set common headers
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+authToken)
+	if dashScope {
+		req.Header.Set("X-DashScope-SSE", "enable")
+	}
 
 	// Set OAuth-specific headers for ChatGPT internal API
 	if isOAuth {
@@ -528,7 +565,12 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		return s.sendErrorAndEnd(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	// Process SSE stream
+	if chatModel.ID != "" {
+		if dashScope {
+			resp.Body = newDashScopeChatStream(resp.Body, testModelID, s.cfg.Gateway.MaxLineSize)
+		}
+		return s.processAliyunTestChat(c, resp.Body)
+	}
 	return s.processOpenAIStream(c, resp.Body)
 }
 

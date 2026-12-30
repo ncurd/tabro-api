@@ -1,3 +1,5 @@
+import { aliyunEndpoint, dashScopeEndpointCapabilities, isAliyunBaseUrl } from '@/utils/aliyun'
+import nativeTextModels from '@/data/aliyunDashScopeTextModels.json'
 import type { AccountType } from '@/types'
 import aliyunTextModels from '@/data/aliyunTextModels.json'
 import aliyunBeijingTextModels from '@/data/aliyunBeijingTextModels.json'
@@ -128,12 +130,16 @@ const zhipuModels = [
 // 阿里 通义千问
 const qwenModels = aliyunTextModels
 const aliyunSharedTextModels = aliyunTextModels.filter(id => !aliyunBeijingTextModels.includes(id))
-const aliyunImageModels = [
+const compatibleImages = [
   'qwen-image-3.0-pro', 'qwen-image-3.0', 'qwen-image-2.1-pro', 'qwen-image-2.1-turbo',
+]
+const nativeImages = [
   'wan2.7-image-pro', 'wan2.7-image', 'z-image-turbo',
   'qwen-image-2.0-pro', 'qwen-image-2.0-pro-2026-06-22', 'qwen-image-2.0-pro-2026-04-22', 'qwen-image-2.0-pro-2026-03-03',
   'qwen-image-2.0', 'qwen-image-2.0-2026-03-03'
 ]
+
+const aliyunImageModels = [...compatibleImages, ...nativeImages]
 
 // DeepSeek
 const deepseekModels = [
@@ -432,17 +438,23 @@ const retiredOpenAIOAuthModels = new Set([
 ])
 
 // 按平台和账号类型获取可选模型，不改写账号已有配置。
-function isAliyunBaseUrl(baseUrl?: string): boolean {
-  if (!baseUrl) return false
-  try {
-    const url = new URL(baseUrl)
-    return ['https:', 'http:'].includes(url.protocol)
-      && (/^(?:coding(?:-intl)?\.)?dashscope(?:-intl|-us)?\.aliyuncs\.(?:com|cn)$/.test(url.hostname)
-        || /^(?:[a-z0-9-]+\.)*maas\.aliyuncs\.(?:com|cn)$/.test(url.hostname))
-  } catch { return false }
+function dashScopeCatalog(baseUrl?: string) {
+  // A platform-wide template has no account address yet.
+  if (baseUrl == null) return [...dashscopeModels, ...nativeTextModels, ...aliyunImageModels]
+  const endpoint = dashScopeEndpointCapabilities(baseUrl)
+  const media = endpoint.workspace ? dashscopeModels
+    : dashscopeModels.filter(model => !model.startsWith('happywan') && !model.startsWith('wan3.0-video'))
+  if (!endpoint.native) return media
+  return [...nativeTextModels, ...(endpoint.beijingWorkspace ? aliyunImageModels : nativeImages), ...media]
 }
 
 export function getModelsByPlatform(platform: string, accountType?: AccountType, baseUrl?: string): string[] {
+  if (platform === 'aliyun' && accountType === 'apikey') {
+    // The explicit compatibility form offers direct models. The old generic
+    // OpenAI form retains its nine existing image bridges for saved accounts.
+    const url = aliyunEndpoint('openai', baseUrl)
+    return url ? getModelsByPlatform('openai', accountType, url).filter(id => !nativeImages.includes(id)) : []
+  }
   if (platform === 'openai' && accountType === 'apikey' && baseUrl && isAliyunBaseUrl(baseUrl)) {
     const url = new URL(baseUrl)
     const beijingWorkspace = /\.cn-beijing\.maas\.aliyuncs\.(?:com|cn)$/.test(url.hostname)
@@ -460,7 +472,7 @@ export function getModelsByPlatform(platform: string, accountType?: AccountType,
     case 'anthropic':
     case 'claude': return accountType === 'bedrock' ? bedrockClaudeModels : claudeModels
     case 'bedrock': return bedrockClaudeModels
-    case 'dashscope': return dashscopeModels
+    case 'dashscope': return dashScopeCatalog(baseUrl)
     case 'volcengine_ark': return arkModels
     case 'azure_speech': return azureSpeechModels
     case 'gemini': return geminiModels
@@ -487,11 +499,11 @@ export function getModelsByPlatform(platform: string, accountType?: AccountType,
 
 // 按平台获取预设映射
 export function getPresetMappingsByPlatform(platform: string, accountType?: AccountType, baseUrl?: string) {
-  if (platform === 'qwen' || platform === 'aliyun' || platform === 'openai' && accountType === 'apikey' && isAliyunBaseUrl(baseUrl)) {
+  if (platform === 'qwen' || platform === 'aliyun' || platform === 'dashscope' || platform === 'openai' && accountType === 'apikey' && isAliyunBaseUrl(baseUrl)) {
     return getModelsByPlatform(platform, accountType, baseUrl).map(model => ({ label: model, from: model, to: model,
       color: 'bg-cyan-100 text-cyan-700 hover:bg-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-400' }))
   }
-  if (['dashscope', 'volcengine_ark', 'azure_speech'].includes(platform)) return []
+  if (['volcengine_ark', 'azure_speech'].includes(platform)) return []
   if (platform === 'bedrock' || accountType === 'bedrock') return bedrockPresetMappings
   if (platform === 'openai') return accountType === 'oauth'
     ? openaiPresetMappings.filter(preset => !retiredOpenAIOAuthModels.has(preset.to))

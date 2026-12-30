@@ -457,10 +457,22 @@ func (r *accountRepository) List(ctx context.Context, params pagination.Paginati
 	return r.ListWithFilters(ctx, params, "", "", "", "", 0, "")
 }
 
+// Mirrors aliyun.IsCompatibleBaseURL for stored API key accounts. Match the
+// host, including the port boundary, so a lookalike host or URL path cannot
+// include another provider's credentials in a filtered export.
+const aliyunOpenAIBaseURLPattern = `^[[:space:]]*https?://([a-z0-9-]+\.)*(dashscope(-intl|-us)?|maas)\.aliyuncs\.(com|cn)(:[0-9]+)?([/?#]|[[:space:]]*$)`
+
 func (r *accountRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, *pagination.PaginationResult, error) {
 	q := r.client.Account.Query()
 
-	if platform != "" {
+	if platform == "aliyun_openai" {
+		// A list/export filter only. The account's routing platform stays openai.
+		q = q.Where(dbaccount.PlatformEQ(service.PlatformOpenAI), dbaccount.TypeEQ(service.AccountTypeAPIKey), func(s *entsql.Selector) {
+			s.Where(entsql.P(func(b *entsql.Builder) {
+				b.Ident(s.C(dbaccount.FieldCredentials)).WriteString("->>'base_url' ~* ").Arg(aliyunOpenAIBaseURLPattern)
+			}))
+		})
+	} else if platform != "" {
 		q = q.Where(dbaccount.PlatformEQ(platform))
 	}
 	if accountType != "" {

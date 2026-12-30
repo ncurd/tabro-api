@@ -147,6 +147,28 @@ describe('EditAccountModal', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    ['openai', 'compatible', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
+    ['dashscope', 'native', 'https://dashscope.aliyuncs.com']
+  ])('keeps the correct %s endpoint, saved key and model selection after an edit', async (platform, label, expected) => {
+    const account = buildAccount()
+    account.platform = platform
+    const workspace = 'https://ws.cn-beijing.maas.aliyuncs.com'
+    account.credentials.base_url = platform === 'openai' ? workspace + '/compatible-mode/v1' : workspace
+    account.credentials.model_mapping = { 'my-chat': 'qwen-plus' }
+    updateAccountMock.mockReset()
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    await wrapper.setProps({ show: true })
+    expect(wrapper.get('[data-testid=aliyun-saved-mode]').text()).toContain('admin.accounts.aliyun.' + label)
+    await wrapper.get('[data-testid=account-base-url]').setValue('')
+    await wrapper.get('form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0][1].credentials).toMatchObject({
+      api_key: 'sk-test', base_url: expected, model_mapping: { 'my-chat': 'qwen-plus' }
+    })
+    wrapper.unmount()
+  })
+
   it('reopening the same account rehydrates the OpenAI whitelist from props', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()
