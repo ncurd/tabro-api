@@ -34,6 +34,7 @@ const GroupList = defineComponent({
   template: `<button type="button" data-testid="groups" @click="$emit('update:modelValue', [1, 2])"></button>`
 })
 const workspace = 'https://ws-123.cn-beijing.maas.aliyuncs.com'
+const qianwen = 'https://cn-beijing.maas.qianwenaiapi.com'
 async function openModal() {
   const wrapper = mount(CreateAccountModal, {
     props: {
@@ -56,14 +57,31 @@ async function openModal() {
 describe('Aliyun account setup', () => {
   beforeEach(() => { vi.clearAllMocks() })
 
-  it('offers direct compatible models and posts an ordinary OpenAI API key account', async () => {
+  it('submits the prefilled Beijing compatible endpoint without editing the URL', async () => {
+    const wrapper = await openModal()
+    const address = wrapper.get<HTMLInputElement>('[data-testid="account-base-url"]')
+    expect(address.element.value).toBe(qianwen + '/compatible-mode/v1')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0][0]).toMatchObject({
+      platform: 'openai', credentials: { base_url: qianwen + '/compatible-mode/v1', api_key: 'test-key' }
+    })
+    wrapper.unmount()
+  })
+
+  it.each([
+    [workspace, '/api/v1'],
+    [qianwen, '/compatible-mode/v1']
+  ])('saves the compatible endpoint at %s and offers direct models', async (host, path) => {
     const wrapper = await openModal()
     const modelList = wrapper.getComponent(ModelList)
-    expect(modelList.props('modelValue')).toEqual(text)
+    expect(modelList.props('modelValue')).toEqual(expect.arrayContaining([...text, 'qwen-image-3.0']))
     expect(modelList.props('accountType')).toBe('apikey')
     expect(wrapper.getComponent(GroupList).props('platform')).toBe('openai')
     expect(wrapper.get('input[name=aliyun-protocol]:checked').attributes('value')).toBe('openai')
-    await wrapper.get('[data-testid="account-base-url"]').setValue(workspace + '/api/v1')
+    await wrapper.get('[data-testid="account-base-url"]').setValue(host + path)
+    expect(wrapper.text()).not.toContain('admin.accounts.aliyun.invalidUrl')
     expect(modelList.props('modelValue')).toContain('qwen-image-3.0')
     expect(modelList.props('modelValue')).not.toContain('wan2.7-image')
     expect(modelList.props('modelValue')).not.toContain('qwen3-asr-flash')
@@ -72,11 +90,70 @@ describe('Aliyun account setup', () => {
     expect(create).toHaveBeenCalledOnce()
     expect(create.mock.calls[0][0]).toMatchObject({
       platform: 'openai', type: 'apikey', credentials: {
-        api_key: 'test-key', base_url: workspace + '/compatible-mode/v1',
+        api_key: 'test-key', base_url: host + '/compatible-mode/v1',
         model_mapping: { 'glm-5.4': 'glm-5.4', 'qwen-image-3.0': 'qwen-image-3.0' }
       }
     })
     wrapper.unmount()
+  })
+
+  it('prefills both Beijing HTTP URLs on protocol changes and saves the native origin', async () => {
+    const wrapper = await openModal()
+    const address = wrapper.get<HTMLInputElement>('[data-testid="account-base-url"]')
+    await wrapper.get('input[value=dashscope]').setValue()
+    expect(address.element.value).toBe(qianwen + '/api/v1')
+    await wrapper.get('input[value=openai]').setValue()
+    expect(address.element.value).toBe(qianwen + '/compatible-mode/v1')
+    await wrapper.get('input[value=dashscope]').setValue()
+    await address.trigger('blur')
+    expect(address.element.value).toBe(qianwen + '/api/v1')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0][0]).toMatchObject({
+      platform: 'dashscope', credentials: {
+        base_url: qianwen, api_key: 'test-key',
+        model_mapping: { 'qwen4-max': 'qwen4-max', 'qwen-image-3.0': 'qwen-image-3.0', happywan: 'happywan' }
+      }
+    })
+    wrapper.unmount()
+  })
+
+  it('restores a cleared default on blur and preserves the selected region when switching protocols', async () => {
+    const wrapper = await openModal()
+    const address = wrapper.get<HTMLInputElement>('[data-testid="account-base-url"]')
+    await address.setValue('')
+    await address.trigger('blur')
+    expect(address.element.value).toBe(qianwen + '/compatible-mode/v1')
+    const singapore = 'https://ap-southeast-1.maas.qianwenaiapi.com'
+    await address.setValue(singapore + '/compatible-mode/v1')
+    await wrapper.get('input[value=dashscope]').setValue()
+    expect(new URL(address.element.value).origin).toBe(singapore)
+    await wrapper.get('input[value=openai]').setValue()
+    expect(address.element.value).toBe(singapore + '/compatible-mode/v1')
+    wrapper.unmount()
+  })
+
+  it('recognizes only supported Qianwen hosts and protocol paths', () => {
+    const compatible = qianwen + '/compatible-mode/v1'
+    expect(aliyunEndpoint('openai', '  ' + compatible + '/  ')).toBe(compatible)
+    expect(aliyunEndpoint('openai', 'https://maas.qianwenaiapi.com')).toBe('https://maas.qianwenaiapi.com/compatible-mode/v1')
+    for (const region of ['ap-southeast-1', 'eu-central-1', 'ap-northeast-1', 'cn-hongkong', 'us-east-1']) {
+      const root = 'https://' + region + '.maas.qianwenaiapi.com'
+      expect(aliyunEndpoint('openai', root)).toBe(root + '/compatible-mode/v1')
+      expect(getModelsByPlatform('aliyun', 'apikey', root)).not.toContain('MiniMax/MiniMax-M4')
+    }
+    const tokenPlan = 'https://token-plan.maas.qianwenaiapi.com'
+    expect(aliyunEndpoint('openai', tokenPlan)).toBe(tokenPlan + '/compatible-mode/v1')
+    expect(aliyunEndpoint('dashscope', tokenPlan)).toBeUndefined()
+    for (const invalid of [
+      'https://evil.maas.qianwenaiapi.com', 'https://user@cn-beijing.maas.qianwenaiapi.com',
+      qianwen + '.example.org', qianwen + ':8443', qianwen.replace('https:', 'http:'),
+      compatible + '/chat/completions', compatible + '?test=1', compatible + '#fragment'
+    ]) {
+      expect(aliyunEndpoint('openai', invalid)).toBeUndefined()
+      expect(aliyunEndpoint('dashscope', invalid)).toBeUndefined()
+    }
   })
 
   it('switches protocols without carrying over incompatible models, groups or URL paths', async () => {
@@ -117,7 +194,7 @@ describe('Aliyun account setup', () => {
     expect(wrapper.find('[data-testid=aliyun-protocol]').exists()).toBe(false)
     await wrapper.get('[data-testid="provider-aliyun"]').trigger('click')
     expect((wrapper.get('input[type=password]').element as HTMLInputElement).value).toBe('')
-    expect(wrapper.getComponent(ModelList).props('modelValue')).toEqual(text)
+    expect(wrapper.getComponent(ModelList).props('modelValue')).toEqual(expect.arrayContaining([...text, 'qwen-image-3.0']))
     wrapper.unmount()
   })
 

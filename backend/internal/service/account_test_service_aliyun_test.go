@@ -16,6 +16,8 @@ func TestAccountConnectionAliyunUsesAccountProtocolAndWhitelist(t *testing.T) {
 	for _, tc := range []struct{ platform, base, model, reply, target, field string }{
 		{PlatformOpenAI, "https://dashscope.aliyuncs.com/compatible-mode/v1/", "qwen3.7-flash", `data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", "max_completion_tokens"},
 		{PlatformDashScope, "https://dashscope.aliyuncs.com/api/v1", "qwen-plus", nativeDashScopeReply, "https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation", "parameters.max_tokens"},
+		{PlatformOpenAI, "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1", "qwen3.7-flash", `data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`, "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions", "max_completion_tokens"},
+		{PlatformDashScope, "https://cn-beijing.maas.qianwenaiapi.com", "qwen-plus", nativeDashScopeReply, "https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/aigc/text-generation/generation", "parameters.max_tokens"},
 	} {
 		for _, request := range []string{"", "alias"} {
 			account := &Account{ID: 22, Platform: tc.platform, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": tc.base, "api_key": "test-token", "model_mapping": map[string]any{"alias": tc.model, "a-image": "qwen-image-2.0"}}}

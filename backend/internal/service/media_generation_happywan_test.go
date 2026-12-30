@@ -158,3 +158,16 @@ func TestHappyWanInvalidDurationRejectedBeforeCreditReservation(t *testing.T) {
 		require.Equal(t, BillingRequestInvalid, invalid.Code)
 	}
 }
+
+func TestQianwenRegionalVideoModels(t *testing.T) {
+	for _, root := range []string{"https://cn-beijing.maas.qianwenaiapi.com", "https://maas.qianwenaiapi.com/api/v1"} {
+		account := &Account{Platform: PlatformDashScope, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": root}}
+		ids := gatewayAccountModelIDs(account)
+		for _, model := range []string{"qwen4-max", "qwen-image-3.0", "wan3.0-video", "happywan"} {
+			require.Contains(t, ids, model)
+		}
+	}
+	for _, root := range []string{"https://token-plan.maas.qianwenaiapi.com", "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1", "http://cn-beijing.maas.qianwenaiapi.com", "https://cn-beijing.maas.qianwenaiapi.com:8443"} {
+		require.False(t, supportsHappyWanEndpoint(&Account{Platform: PlatformDashScope, Credentials: map[string]any{"base_url": root}}), root)
+	}
+}

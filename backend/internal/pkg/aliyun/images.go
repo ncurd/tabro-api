@@ -48,6 +48,9 @@ func dashScopeBeijingEndpoint(rawURL string) (supported, workspace bool) {
 		return false, false
 	}
 	host := strings.ToLower(u.Hostname())
+	if isQianwenBeijingHost(host) {
+		return true, true
+	}
 	for _, suffix := range []string{".aliyuncs.com", ".aliyuncs.cn"} {
 		if host == "dashscope"+suffix {
 			return true, false
@@ -61,7 +64,7 @@ func dashScopeBeijingEndpoint(rawURL string) (supported, workspace bool) {
 }
 
 // The older APIs explicitly support the shared Beijing endpoint. The
-// Qwen Image 2.1/3.0 API documents workspace endpoints only.
+// Qwen Image 2.1/3.0 APIs also work on Qianwen regional endpoints.
 func DashScopeImageModelIDs(rawURL string) []string {
 	supported, workspace := dashScopeBeijingEndpoint(rawURL)
 	if !supported {
@@ -80,10 +83,13 @@ func SupportsDashScopeImageModel(rawURL, model string) bool {
 
 func IsBeijingImageEndpoint(rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.TrimRight(u.Path, "/") != "/compatible-mode/v1" {
+	if err != nil || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.TrimRight(u.Path, "/") != "/compatible-mode/v1" {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
+	if isQianwenBeijingHost(host) {
+		return true
+	}
 	return !strings.HasPrefix(host, "token-plan.") && (strings.HasSuffix(host, ".cn-beijing.maas.aliyuncs.com") || strings.HasSuffix(host, ".cn-beijing.maas.aliyuncs.cn"))
 }
 

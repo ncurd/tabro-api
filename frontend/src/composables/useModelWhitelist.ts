@@ -1,4 +1,4 @@
-import { aliyunEndpoint, dashScopeEndpointCapabilities, isAliyunBaseUrl } from '@/utils/aliyun'
+import { aliyunEndpoint, dashScopeEndpointCapabilities, isAliyunBaseUrl, qianwenRegion } from '@/utils/aliyun'
 import nativeTextModels from '@/data/aliyunDashScopeTextModels.json'
 import type { AccountType } from '@/types'
 import aliyunTextModels from '@/data/aliyunTextModels.json'
@@ -457,7 +457,8 @@ export function getModelsByPlatform(platform: string, accountType?: AccountType,
   }
   if (platform === 'openai' && accountType === 'apikey' && baseUrl && isAliyunBaseUrl(baseUrl)) {
     const url = new URL(baseUrl)
-    const beijingWorkspace = /\.cn-beijing\.maas\.aliyuncs\.(?:com|cn)$/.test(url.hostname)
+    const beijingWorkspace = qianwenRegion(url.hostname) === 'cn-beijing'
+      || /\.cn-beijing\.maas\.aliyuncs\.(?:com|cn)$/.test(url.hostname)
     const beijing = /^dashscope\.aliyuncs\.(?:com|cn)$/.test(url.hostname)
       || (beijingWorkspace && !url.hostname.startsWith('token-plan.'))
     const models = beijing ? aliyunTextModels : aliyunSharedTextModels

@@ -172,6 +172,8 @@ describe('BulkEditAccountModal', () => {
   })
 
   it.each([
+    ['openai', 'https://cn-beijing.maas.qianwenaiapi.com', 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1'],
+    ['dashscope', 'https://cn-beijing.maas.qianwenaiapi.com/api/v1', 'https://cn-beijing.maas.qianwenaiapi.com'],
     ['openai', 'https://ws.cn-beijing.maas.aliyuncs.com', 'https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'],
     ['dashscope', 'https://ws.cn-beijing.maas.aliyuncs.com/api/v1', 'https://ws.cn-beijing.maas.aliyuncs.com']
   ])('normalizes an explicit endpoint change for %s only', async (platform, entered, expected) => {

@@ -18,6 +18,10 @@ import (
 func TestAliyunAccountFilterMatchesCompatibleHosts(t *testing.T) {
 	re := regexp.MustCompile("(?i)" + aliyunOpenAIBaseURLPattern)
 	for _, endpoint := range []string{
+		"https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1", "https://maas.qianwenaiapi.com",
+		"https://AP-SOUTHEAST-1.maas.qianwenaiapi.com:443", "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+		"https://cn-beijing.maas.qianwenaiapi.com.invalid", "https://user@cn-beijing.maas.qianwenaiapi.com",
+		"https://unlisted.maas.qianwenaiapi.com", "https://other.example/cn-beijing.maas.qianwenaiapi.com",
 		"https://dashscope.aliyuncs.com/compatible-mode/v1", "https://DASHSCOPE.ALIYUNCS.CN",
 		"https://coding.dashscope.aliyuncs.com/v1", "https://coding-intl.dashscope.aliyuncs.com/v1",
 		"http://dashscope-us.aliyuncs.com:8080/compatible-mode/v1", "https://dashscope-intl.aliyuncs.com",

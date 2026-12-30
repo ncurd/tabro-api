@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -102,14 +103,37 @@ func textModelIDs(includeBeijing bool) []string {
 	return ids
 }
 
+// Qianwen regional endpoints select a workspace using the API key.
+// https://platform.qianwenai.com/docs/developer-guides/getting-started/regions
+const qianwenRegionalHostPattern = `((cn-beijing|ap-southeast-1|eu-central-1|ap-northeast-1|cn-hongkong|us-east-1)\.)?maas\.qianwenaiapi\.com`
+
+// CompatibleHostPattern is shared with the case-insensitive PostgreSQL
+// account filter. Callers must match the entire hostname.
+const CompatibleHostPattern = `(([a-z0-9-]+\.)*(dashscope(-intl|-us)?|maas)\.aliyuncs\.(com|cn)|` + qianwenRegionalHostPattern + `|token-plan\.maas\.qianwenaiapi\.com)`
+
+var compatibleHost = regexp.MustCompile("^" + CompatibleHostPattern + "$")
+var qianwenRegionalHost = regexp.MustCompile("^" + qianwenRegionalHostPattern + "$")
+
+// IsQianwenRegionalHost excludes the separate Token Plan subscription service.
+func IsQianwenRegionalHost(host string) bool {
+	return qianwenRegionalHost.MatchString(strings.ToLower(host))
+}
+
+func isQianwenBeijingHost(host string) bool {
+	return host == "cn-beijing.maas.qianwenaiapi.com" || host == "maas.qianwenaiapi.com"
+}
+
 // Beijing pay-as-you-go accounts can use the regional workspace endpoint
 // or the original DashScope host. Subscription endpoints have other lists.
 func IsBeijingTextEndpoint(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+	if err != nil || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
+	if isQianwenBeijingHost(host) {
+		return true
+	}
 	for _, suffix := range []string{".aliyuncs.com", ".aliyuncs.cn"} {
 		if host == "dashscope"+suffix || (strings.HasSuffix(host, ".cn-beijing.maas"+suffix) && !strings.HasPrefix(host, "token-plan.")) {
 			return true
@@ -122,14 +146,8 @@ func IsBeijingTextEndpoint(raw string) bool {
 // rather than matching a provider name embedded in an unrelated URL.
 func IsCompatibleBaseURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+	if err != nil || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return false
 	}
-	host := strings.ToLower(u.Hostname())
-	for _, domain := range []string{"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com", "dashscope.aliyuncs.cn", "dashscope-intl.aliyuncs.cn", "dashscope-us.aliyuncs.cn", "maas.aliyuncs.com", "maas.aliyuncs.cn"} {
-		if host == domain || strings.HasSuffix(host, "."+domain) {
-			return true
-		}
-	}
-	return false
+	return compatibleHost.MatchString(strings.ToLower(u.Hostname()))
 }

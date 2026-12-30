@@ -98,3 +98,36 @@ func TestBeijingTextModelSuggestionsAndHistoricalMappings(t *testing.T) {
 		}
 	}
 }
+
+func TestQianwenRegionalEndpoints(t *testing.T) {
+	for _, host := range []string{"cn-beijing.maas.qianwenaiapi.com", "maas.qianwenaiapi.com", "CN-BEIJING.MAAS.QIANWENAIAPI.COM"} {
+		root := "https://" + host
+		compatible := root + "/compatible-mode/v1"
+		if !IsCompatibleBaseURL(compatible) || !IsBeijingTextEndpoint(compatible) || !IsBeijingImageEndpoint(compatible) {
+			t.Errorf("missing compatible capabilities for %q", host)
+		}
+		if !slices.Equal(CompatibleModelIDs(compatible), CompatibleModelIDs("https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")) {
+			t.Errorf("expected full compatible Beijing catalog at %q", host)
+		}
+		if !IsQianwenRegionalHost(host) || !SupportsDashScopeTextModel(root+"/api/v1", "qwen4-max") || !SupportsDashScopeImageModel(root, "qwen-image-3.0") {
+			t.Errorf("missing native capabilities for %q", host)
+		}
+		if SupportsDashScopeTextModel(compatible, "qwen4-max") || IsBeijingImageEndpoint(root+"/api/v1") {
+			t.Errorf("protocol paths are not interchangeable at %q", host)
+		}
+	}
+	for _, prefix := range []string{"ap-southeast-1", "eu-central-1", "ap-northeast-1", "cn-hongkong", "us-east-1", "token-plan"} {
+		host := prefix + ".maas.qianwenaiapi.com"
+		root := "https://" + host
+		url := root + "/compatible-mode/v1"
+		if !IsCompatibleBaseURL(url) || IsBeijingTextEndpoint(url) || IsBeijingImageEndpoint(url) || SupportsDashScopeTextModel(root, "qwen4-max") || IsQianwenRegionalHost(host) != (prefix != "token-plan") {
+			t.Errorf("unexpected endpoint capabilities for %q", host)
+		}
+	}
+	for _, host := range []string{"cn-beijing.maas.qianwenaiapi.com.invalid", "bad.maas.qianwenaiapi.com", "user@cn-beijing.maas.qianwenaiapi.com", "cn-beijing.maas.qianwenaiapi.com@invalid.example", "invalid.example/maas.qianwenaiapi.com"} {
+		url := "https://" + host + "/compatible-mode/v1"
+		if IsCompatibleBaseURL(url) || IsBeijingTextEndpoint(url) || IsBeijingImageEndpoint(url) {
+			t.Errorf("unexpected account classification for %q", host)
+		}
+	}
+}

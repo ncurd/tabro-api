@@ -2114,7 +2114,7 @@ export default {
     // Accounts Management
     accounts: {
       media: {
-        wanBaseUrlHint: 'HappyWan 和 Wan 3.0 需填写业务空间专属地址，例如 https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com，并使用同地域的 API Key。HappyHorse 可使用默认 DashScope 地址。',
+        wanBaseUrlHint: 'HappyWan 和 Wan 3.0 可使用 https://cn-beijing.maas.qianwenaiapi.com 或业务空间专属地址。请使用同地域的 API Key。',
         region: 'Azure 区域',
         baseUrlHint: '填写账号所在区域的服务地址。Ark 地址包含 /api/v3，DashScope 填写域名根地址。',
         apiKeyHint: '填写该服务商的 API Key；Azure Speech 填写订阅密钥。'

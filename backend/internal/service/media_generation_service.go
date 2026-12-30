@@ -731,6 +731,9 @@ func supportsHappyWanEndpoint(account *Account) bool {
 	if !aliyun.IsCompatibleBaseURL(raw) {
 		return true
 	}
+	if aliyun.IsQianwenRegionalHost(u.Hostname()) {
+		return u.Scheme == "https" && u.Path == "" && (u.Port() == "" || u.Port() == "443")
+	}
 	prefix, ok := strings.CutSuffix(strings.ToLower(u.Hostname()), ".maas.aliyuncs.com")
 	if !ok {
 		prefix, ok = strings.CutSuffix(strings.ToLower(u.Hostname()), ".maas.aliyuncs.cn")

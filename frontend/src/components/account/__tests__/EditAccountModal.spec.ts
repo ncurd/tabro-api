@@ -148,9 +148,9 @@ describe('EditAccountModal', () => {
   })
 
   it.each([
-    ['openai', 'compatible', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
-    ['dashscope', 'native', 'https://dashscope.aliyuncs.com']
-  ])('keeps the correct %s endpoint, saved key and model selection after an edit', async (platform, label, expected) => {
+    ['openai', 'compatible', 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1'],
+    ['dashscope', 'native', 'https://cn-beijing.maas.qianwenaiapi.com']
+  ])('resets a cleared %s URL to Beijing and keeps the key and model selection', async (platform, label, expected) => {
     const account = buildAccount()
     account.platform = platform
     const workspace = 'https://ws.cn-beijing.maas.aliyuncs.com'
@@ -165,6 +165,23 @@ describe('EditAccountModal', () => {
     await wrapper.get('form').trigger('submit.prevent')
     expect(updateAccountMock.mock.calls[0][1].credentials).toMatchObject({
       api_key: 'sk-test', base_url: expected, model_mapping: { 'my-chat': 'qwen-plus' }
+    })
+    wrapper.unmount()
+  })
+
+  it('edits the regional Qianwen endpoint as an Aliyun account without changing its model mappings', async () => {
+    const account = buildAccount()
+    const host = 'https://cn-beijing.maas.qianwenaiapi.com'
+    account.credentials.base_url = host + '/compatible-mode/v1'
+    account.credentials.model_mapping = { 'my-chat': 'qwen-plus' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    await wrapper.setProps({ show: true })
+    expect(wrapper.get('[data-testid=aliyun-saved-mode]').text()).toContain('admin.accounts.aliyun.compatible')
+    await wrapper.get('[data-testid=account-base-url]').setValue(host)
+    await wrapper.get('form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0][1].credentials).toMatchObject({
+      api_key: 'sk-test', base_url: account.credentials.base_url, model_mapping: { 'my-chat': 'qwen-plus' }
     })
     wrapper.unmount()
   })

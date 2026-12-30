@@ -1845,7 +1845,7 @@
 </template>
 
 <script setup lang="ts">
-import { aliyunAccountMode, aliyunEndpoint, isAliyunBaseUrl } from '@/utils/aliyun'
+import { aliyunAccountMode, aliyunEndpoint, aliyunFormUrl, isAliyunBaseUrl } from '@/utils/aliyun'
 import { accountDefaultBaseURL, isMediaPlatform } from '@/utils/mediaPlatforms'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -2097,7 +2097,7 @@ const tempUnschedPresets = computed(() => [
 
 // Computed: default base URL based on platform
 const defaultBaseUrl = computed(() => aliyunMode.value
-  ? aliyunEndpoint(aliyunMode.value)!
+  ? aliyunFormUrl(aliyunMode.value)
   : accountDefaultBaseURL(props.account?.platform || 'anthropic'))
 
 const mixedChannelWarningMessageText = computed(() => {

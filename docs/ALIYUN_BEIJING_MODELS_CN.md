@@ -67,15 +67,16 @@
 
 进入「账号管理 → 添加账号 → 阿里云」，选择接入方式并填写同地域的百炼 API Key。以下数量指北京按量账号的推荐目录，实际还取决于业务空间授权、账号白名单、渠道限制、模型启停和价格。
 
-| 接入方式 | 北京共享地址 | 北京专属工作空间 | 保存的平台和可用分组 |
+| 接入方式 | 北京共享地址 | 千问北京地域或北京专属工作空间 | 保存的平台和可用分组 |
 | --- | --- | --- | --- |
 | OpenAI 兼容 | 117 个文本及多模态 ID | 另有 4 个 Qwen Image 2.1 / 3.0 ID | `openai`，OpenAI 分组或全平台分组 |
 | DashScope 原生 | 33 个千问文本、9 个图像、13 个视频和 20 个语音 ID | 图像增加至 13 个，视频增加至 18 个 | `dashscope`，DashScope 分组或全平台分组 |
 
-- 默认共享地址为 `https://dashscope.aliyuncs.com`。专属工作空间使用 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`，请替换工作空间 ID。兼容方式自动补齐 `/compatible-mode/v1`。原生方式保存根地址，由网关选择具体的 `/api/v1` 或 WebSocket 路径。参见[官方地域和端点表](https://help.aliyun.com/zh/model-studio/base-url)。
+- 新建阿里云账号时，选择接入方式会自动填入[千问北京地域](https://platform.qianwenai.com/docs/developer-guides/getting-started/regions)的地址。OpenAI 兼容地址为 `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`，DashScope 原生地址为 `https://cn-beijing.maas.qianwenaiapi.com/api/v1`。手动指定其他地域或专属工作空间后，切换接入方式会保留所选主机。原域名 `maas.qianwenaiapi.com` 与北京等效。Token Plan 使用单独的 `token-plan.maas.qianwenaiapi.com`，仅可选 OpenAI 兼容方式。
+- 原共享地址 `https://dashscope.aliyuncs.com` 仍可使用。已有 DashScope 账号未设置地址时，网关仍沿用该共享地址。专属工作空间使用 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`，请替换工作空间 ID。兼容方式自动补齐 `/compatible-mode/v1`。原生方式保存根地址，由网关选择具体的 `/api/v1` 或 WebSocket 路径。参见[官方地域和端点表](https://help.aliyun.com/zh/model-studio/base-url)。
 - 两种方式同时使用时，分别创建两个 API Key 账号，可绑定同一个全平台分组。具备两种接口权限的同一地域密钥可复用。若希望固定某一模型的协议，可仅在目标账号白名单中保留该模型，或通过独立分组和客户端 Key 指定。切换新建账号的接入方式会重置模型选择，保留可用的分组。已保存账号的协议固定，旧的兼容账号及图片转换映射继续可用。
 - 对于同一全平台分组内两种方式均已显式配置的相同 ID，对话优先 OpenAI 兼容，图片生成优先 DashScope。独立分组仍按各自的路由优先级执行。测试连接只发送文本请求，纯媒体白名单请使用相应的业务接口验证。
 - 对话统一调用 `POST /v1/chat/completions`。原生分支按[DashScope 文本接口](https://help.aliyun.com/zh/model-studio/qwen-api-via-dashscope)分别转发至 text-generation 或 multimodal-generation，目前接收纯文本消息，支持流式及非流式响应。工具、联网搜索和媒体附件不会在原生分支中转发。模型见[兼容目录](../frontend/src/data/aliyunTextModels.json)及[原生文本目录](../frontend/src/data/aliyunDashScopeTextModels.json)。兼容方式的 MiniMax M3 和 M3.1-Flash 中心计费请求需传 `max_completion_tokens`，M4 默认 131,072。
-- 图片统一调用 `POST /v1/images/generations`。DashScope 共享地址可使用 Qwen Image 2.0、Wan 2.7、Z-Image，专属工作空间另支持 Qwen Image 2.1 和 3.0。启用中心计费时，图片模型使用精确的上游 ID，避免修改计费产品。
+- 图片统一调用 `POST /v1/images/generations`。DashScope 共享地址可使用 Qwen Image 2.0、Wan 2.7、Z-Image，千问北京地域和专属工作空间另支持 Qwen Image 2.1 和 3.0。启用中心计费时，图片模型使用精确的上游 ID，避免修改计费产品。
 - 语音和视频走 DashScope 账号。3 款 8 kHz 转写需传 8 kHz 单声道 PCM16。Qwen Image 2.1 可用参考图。Qwen Image 3.0 的付费图片输入、Wan 2.7 的参考视频输入暂未开放。参见[语音接口](REALTIME_SPEECH_CN.md)与[公开 API](../frontend/src/docs/public-api.mdx)。
 - 本批只接入可匹配现有调用协议并有可执行计费上限的用法。按 Token 结算的 Qwen-Audio 3.1 ASR Flash 和 TTS Flash、使用另一套实时协议的 qwen3-asr-flash-realtime 暂未接入。历史文本型号 `qwen3-max` 已下线，保留原价格配置。

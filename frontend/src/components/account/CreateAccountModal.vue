@@ -912,7 +912,7 @@
             v-model="apiKeyBaseUrl"
             type="text"
             class="input"
-            :placeholder="aliyunMode ? aliyunEndpoint(aliyunMode) : accountDefaultBaseURL(form.platform)"
+            :placeholder="aliyunMode ? aliyunFormUrl(aliyunMode) : accountDefaultBaseURL(form.platform)"
             data-testid="account-base-url"
             @blur="normalizeAliyunUrl"
           />
@@ -2997,7 +2997,7 @@ import {
   type OpenAIWSMode
 } from '@/utils/openaiWsMode'
 import OAuthAuthorizationFlow from './OAuthAuthorizationFlow.vue'
-import { aliyunEndpoint, type AliyunMode } from '@/utils/aliyun'
+import { aliyunEndpoint, aliyunFormUrl, type AliyunMode } from '@/utils/aliyun'
 import { accountDefaultBaseURL, isMediaPlatform, mediaPlatformOptions } from '@/utils/mediaPlatforms'
 
 // Type for exposed OAuthAuthorizationFlow component
@@ -3317,7 +3317,7 @@ function selectAliyun(mode: AliyunMode) {
 }
 
 function normalizeAliyunUrl() {
-  if (aliyunUrl.value) apiKeyBaseUrl.value = aliyunUrl.value
+  if (aliyunMode.value) apiKeyBaseUrl.value = aliyunFormUrl(aliyunMode.value, apiKeyBaseUrl.value)
 }
 const tempUnschedPresets = computed(() => [
   {
@@ -3471,11 +3471,9 @@ watch(
         form.type = 'oauth'
       }
     }
-    if (mode && previousMode) {
-      apiKeyBaseUrl.value = aliyunEndpoint(mode, apiKeyBaseUrl.value) ?? apiKeyBaseUrl.value
-    } else {
-      apiKeyBaseUrl.value = mode ? aliyunEndpoint(mode)! : accountDefaultBaseURL(newPlatform)
-    }
+    apiKeyBaseUrl.value = mode
+      ? aliyunFormUrl(mode, previousMode ? apiKeyBaseUrl.value : '')
+      : accountDefaultBaseURL(newPlatform)
     if (mode || isMediaPlatform(newPlatform)) {
       accountCategory.value = 'apikey'
       form.type = 'apikey'
@@ -4180,13 +4178,12 @@ const handleSubmit = async () => {
     appStore.showError(t('admin.accounts.aliyun.invalidUrl'))
     return
   }
-  normalizeAliyunUrl()
   // Determine default base URL based on platform
   const defaultBaseUrl = accountDefaultBaseURL(form.platform)
 
   // Build credentials with optional model mapping
   const credentials: Record<string, unknown> = {
-    base_url: apiKeyBaseUrl.value.trim() || defaultBaseUrl,
+    base_url: aliyunUrl.value || apiKeyBaseUrl.value.trim() || defaultBaseUrl,
     api_key: apiKeyValue.value.trim()
   }
   if (form.platform === 'gemini') {

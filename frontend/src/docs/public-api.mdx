@@ -217,7 +217,7 @@ curl https://<host>/v1/images/generations \
 
 ### 阿里云百炼图像生成
 
-调用 `POST /v1/images/generations`，发送 JSON，使用同步、非流式响应。北京共享域名 `https://dashscope.aliyuncs.com` 的 DashScope 账号可用 Qwen Image 2.0、Wan 2.7 和 Z-Image。专属工作空间 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com` 另支持 Qwen Image 2.1 和 3.0。原有 OpenAI 兼容工作空间账号已配置的原生图片映射继续支持。DashScope 原生方式使用 `b64_json` 时仅支持 Qwen Image 2.1 / 3.0，且要求单张输出。
+调用 `POST /v1/images/generations`，发送 JSON，使用同步、非流式响应。北京共享域名 `https://dashscope.aliyuncs.com` 的 DashScope 账号可用 Qwen Image 2.0、Wan 2.7 和 Z-Image。千问北京地域 `https://cn-beijing.maas.qianwenaiapi.com` 和专属工作空间 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com` 另支持 Qwen Image 2.1 和 3.0。原有 OpenAI 兼容工作空间账号已配置的原生图片映射继续支持。DashScope 原生方式使用 `b64_json` 时仅支持 Qwen Image 2.1 / 3.0，且要求单张输出。
 
 | 模型 | 单次输出 | 支持的输入与返回格式 |
 | --- | --- | --- |
@@ -436,11 +436,11 @@ streaming，采用 `run-task` → 二进制音频 → `finish-task` 协议。先
 | Seedance 2.0 | `doubao-seedance-2-0-260128` |
 | Seedance 2.5 | `doubao-seedance-2-5-260628` |
 
-若启用了 `security.url_allowlist.enabled`，还需把实际视频上游域名加入 `security.url_allowlist.upstream_hosts`，例如业务空间的 `*.maas.aliyuncs.com` 域名或 `ark.cn-beijing.volces.com`。媒体请求遵循项目已有的 HTTPS 和主机白名单配置。
+若启用了 `security.url_allowlist.enabled`，还需把实际视频上游域名加入 `security.url_allowlist.upstream_hosts`，例如 `cn-beijing.maas.qianwenaiapi.com`、业务空间的 `*.maas.aliyuncs.com` 域名或 `ark.cn-beijing.volces.com`。媒体请求遵循项目已有的 HTTPS 和主机白名单配置。
 
 ### HappyWan 视频生成
 
-管理员在 `dashscope` 分组添加 API Key 账号。将 `base_url` 设为业务空间根地址，例如 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`，不要附加 `/api/v1`。请使用同地域的模型和百炼 API Key。共享域名 `dashscope.aliyuncs.com` 无法调用 HappyWan。已有白名单的账号需加入所用型号，正常计费模式下请在“模型管理”中检查对应型号的基础价和渠道覆盖价。
+管理员在 `dashscope` 分组添加 API Key 账号。将 `base_url` 设为[千问北京地域](https://platform.qianwenai.com/docs/api-reference/video-generation/happywan-video/create-task)根地址 `https://cn-beijing.maas.qianwenaiapi.com` 或业务空间根地址 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com`。请使用同地域的模型和百炼 API Key。共享域名 `dashscope.aliyuncs.com` 无法调用 HappyWan。已有白名单的账号需加入所用型号，正常计费模式下请在“模型管理”中检查对应型号的基础价和渠道覆盖价。
 
 下面的请求生成一段 5 秒视频。客户端只需提供 Tabro 网关 Key，网关会把顶层字段转换为百炼的异步请求。
 
@@ -506,7 +506,7 @@ curl https://<host>/v1/videos/generations \
 | EventBridge 完成通知、网关回调 | 未接入；通过 GET 轮询结果，Wan 不使用 `callback_url` |
 | SSE、同步返回视频文件、多视频 `n` | 不支持；每个任务生成一个视频 |
 
-接入前由管理员配置 `dashscope` 平台分组、API Key 账号、所用型号的白名单及视频价格。Wan 3.0 的账号 `base_url` 必须是实际业务空间和地域的根地址，例如 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com` 或 `https://<WorkspaceId>.ap-southeast-1.maas.aliyuncs.com`；粘贴地址时允许带 `/api/v1`，无需附加具体接口路径。模型、业务空间 Endpoint 和供应商 API Key 须属于同一地域。网关会添加供应商鉴权与异步请求头，调用方只发送自己的 Tabro 网关 Key。
+接入前由管理员配置 `dashscope` 平台分组、API Key 账号、所用型号的白名单及视频价格。Wan 3.0 的账号 `base_url` 可使用千问地域根地址 `https://cn-beijing.maas.qianwenaiapi.com` 或专属业务空间根地址，例如 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com` 或 `https://<WorkspaceId>.ap-southeast-1.maas.aliyuncs.com`；粘贴地址时允许带 `/api/v1`，无需附加具体接口路径。模型、业务空间 Endpoint 和供应商 API Key 须属于同一地域。网关会添加供应商鉴权与异步请求头，调用方只发送自己的 Tabro 网关 Key。
 
 网关在上述根地址后拼接创建路径 `/api/v1/services/aigc/video-generation/video-synthesis` 和查询路径 `/api/v1/tasks/{task_id}`。账号未配置 `base_url` 时会回退旧 DashScope 域名，该默认地址不适用于本节的 Wan 3.0 接入。地域及上游规格参见[阿里云 Wan 3.0 API](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)。
 

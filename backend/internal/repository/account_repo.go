@@ -25,6 +25,7 @@ import (
 	dbgroup "github.com/Wei-Shaw/sub2api/ent/group"
 	dbpredicate "github.com/Wei-Shaw/sub2api/ent/predicate"
 	dbproxy "github.com/Wei-Shaw/sub2api/ent/proxy"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyun"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -460,7 +461,7 @@ func (r *accountRepository) List(ctx context.Context, params pagination.Paginati
 // Mirrors aliyun.IsCompatibleBaseURL for stored API key accounts. Match the
 // host, including the port boundary, so a lookalike host or URL path cannot
 // include another provider's credentials in a filtered export.
-const aliyunOpenAIBaseURLPattern = `^[[:space:]]*https?://([a-z0-9-]+\.)*(dashscope(-intl|-us)?|maas)\.aliyuncs\.(com|cn)(:[0-9]+)?([/?#]|[[:space:]]*$)`
+const aliyunOpenAIBaseURLPattern = `^[[:space:]]*https?://` + aliyun.CompatibleHostPattern + `(:[0-9]+)?([/?#]|[[:space:]]*$)`
 
 func (r *accountRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, *pagination.PaginationResult, error) {
 	q := r.client.Account.Query()
