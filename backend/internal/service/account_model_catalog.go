@@ -47,7 +47,7 @@ func (a *Account) AvailableOpenAIModels() []openai.Model {
 	defaults := openai.ModelsForAccount(a.IsOAuth())
 	if a.Type == AccountTypeAPIKey && aliyun.IsCompatibleBaseURL(a.GetCredential("base_url")) {
 		defaults = make([]openai.Model, 0)
-		for _, id := range aliyun.DefaultTextModelIDs() {
+		for _, id := range aliyun.CompatibleModelIDs(a.GetCredential("base_url")) {
 			defaults = append(defaults, openai.Model{ID: id, Object: "model", OwnedBy: "aliyun", Type: "model", DisplayName: id})
 		}
 	}
@@ -86,10 +86,14 @@ func IsHappyWanModel(model string) bool {
 func DefaultMediaModels(platform string) []string {
 	switch platform {
 	case PlatformDashScope:
-		return slices.Concat(happyWanModels, []string{
-			"wan3.0-video", "wan3.0-video-prime", "happyhorse-1.0-r2v",
-			"qwen3-asr-flash", "qwen3-tts-vc-2026-01-22", "paraformer-realtime-v2",
-			"fun-asr-realtime", "qwen-audio-3.0-asr-flash-streaming", "qwen3-tts-flash-realtime",
+		return slices.Concat(happyWanModels, dashScopeVideoModels, []string{
+			"qwen3-asr-flash", "qwen-audio-3.0-asr-flash", "fun-asr-flash-2026-06-15",
+			"paraformer-realtime-v2", "fun-asr-realtime", "fun-asr-realtime-2026-02-28",
+			"fun-asr-mtl-realtime-2025-12-10", "qwen-audio-3.0-asr-flash-streaming",
+			"paraformer-realtime-8k-v2", "fun-asr-flash-8k-realtime", "fun-asr-flash-8k-realtime-2026-01-28",
+			"qwen3-tts-vc-2026-01-22", "qwen3-tts-flash-realtime", "qwen3-tts-flash",
+			"qwen-audio-3.1-tts-plus", "qwen-audio-3.0-tts-plus", "qwen-audio-3.0-tts-flash",
+			"cosyvoice-v3-plus", "cosyvoice-v3-flash", "cosyvoice-v2",
 		})
 	case PlatformVolcengineArk:
 		return []string{"doubao-seedance-2-0-260128", "doubao-seedance-2-5-260628"}

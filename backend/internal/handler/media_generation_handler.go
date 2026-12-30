@@ -53,10 +53,8 @@ func (h *MediaGenerationHandler) AudioSpeech(c *gin.Context) {
 		h.clonedAudioSpeech(c, body, apiKey, subject)
 		return
 	}
-	if service.IsQwenRealtimeTTSModel(req.Model) || (apiKey.Group != nil && apiKey.Group.Platform == service.PlatformDashScope) {
-		realtime, configured := h.audioService.(mediaRealtimeSpeechAPI)
-		if !configured {
-			mediaError(c, http.StatusServiceUnavailable, "api_error", "Realtime speech is not configured")
+	if service.IsQwenRealtimeTTSModel(req.Model) || service.IsDashScopeURLSpeechModel(req.Model) || (apiKey.Group != nil && apiKey.Group.Platform == service.PlatformDashScope) {
+		if !h.audioConfigured(c) {
 			return
 		}
 		account, release, selected := h.selectAccount(c, apiKey, subject, req.Model, service.PlatformDashScope)
@@ -64,6 +62,21 @@ func (h *MediaGenerationHandler) AudioSpeech(c *gin.Context) {
 			return
 		}
 		defer release()
+		if service.IsDashScopeURLSpeechModel(req.Model) || req.ResponseFormat == "url" {
+			result, err := h.audioService.SynthesizeDashScopeURLSpeech(c.Request.Context(), mediaMeta(c, apiKey, subject, body), account, req)
+			if err != nil {
+				h.writeMediaServiceError(c, err)
+				return
+			}
+			c.Header("Cache-Control", "no-store")
+			c.JSON(http.StatusOK, result)
+			return
+		}
+		realtime, configured := h.audioService.(mediaRealtimeSpeechAPI)
+		if !configured {
+			mediaError(c, http.StatusServiceUnavailable, "api_error", "Realtime speech is not configured")
+			return
+		}
 		result, audio, _, err := realtime.ForwardQwenRealtimeSpeech(c.Request.Context(), mediaMeta(c, apiKey, subject, body), account, req)
 		if err != nil {
 			h.writeMediaServiceError(c, err)

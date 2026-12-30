@@ -76,9 +76,7 @@ func mediaBillingQuoteRequest(path, operationID string, body []byte) (bc.QuoteRe
 		q.MaximumUsage["video_seconds"] = bc.Decimal(strconv.Itoa(duration))
 		q.ServiceTier = normalizeMediaBillingTier(req.Resolution)
 	case "/audio/transcriptions":
-		// Only the realtime Flash family is accepted by the service. Its documented
-		// provider limit is one file of at most five minutes; file-trans is separate.
-		if model != "qwen3-asr-flash" && model != "qwen3-asr-flash-2026-02-10" && model != "qwen3-asr-flash-2025-09-08" {
+		if !isSynchronousDashScopeASR(model) {
 			return q, true, fmt.Errorf("audio model has no verified duration bound")
 		}
 		q.MaximumUsage["audio_seconds"] = "300"

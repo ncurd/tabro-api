@@ -29,6 +29,23 @@ func (s *mediaAudioHandlerStub) SynthesizeClonedVoice(_ context.Context, meta se
 	s.meta, s.accountID = meta, account.ID
 	return &service.ClonedSpeechResult{URL: "https://example.com/speech.wav", Voice: req.Voice, Model: req.Model}, s.err
 }
+
+func (s *mediaAudioHandlerStub) SynthesizeDashScopeURLSpeech(_ context.Context, meta service.MediaRequestMeta, account *service.Account, req service.AzureSpeechRequest) (*service.ClonedSpeechResult, error) {
+	s.meta, s.accountID = meta, account.ID
+	return &service.ClonedSpeechResult{URL: "https://example.com/tts.mp3", Voice: req.Voice, Model: req.Model}, s.err
+}
+
+func TestDashScopeURLSpeechHandler(t *testing.T) {
+	audio := &mediaAudioHandlerStub{}
+	h := &MediaGenerationHandler{audioService: audio, accountSelector: &mediaGenerationAccountSelectorStub{account: &service.Account{ID: 42, Platform: service.PlatformDashScope}}}
+	c, w := newMediaGenerationHandlerTestContext(http.MethodPost, "/v1/audio/speech", `{"model":"qwen-audio-3.1-tts-plus","voice":"longanlingxin_v3.1","input":"你好","response_format":"url"}`)
+	h.AudioSpeech(c)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	require.Equal(t, "https://example.com/tts.mp3", jsonPathString(t, w.Body.Bytes(), "url"))
+	require.Equal(t, int64(42), audio.accountID)
+	require.NotNil(t, audio.meta.APIKey)
+}
 func TestAudioTranscriptionsJSONAndBillingContext(t *testing.T) {
 	for _, source := range []string{`"audio_url":"https://example.com/a.wav"`, `"audio_base64":"YQ==","mime_type":"audio/wav"`} {
 		audio := &mediaAudioHandlerStub{}

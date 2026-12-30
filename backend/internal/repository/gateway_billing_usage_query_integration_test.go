@@ -62,12 +62,21 @@ func TestBillingCenterUsageDetailsIsolateVerifiedIdentityAndGroupLocalCalendarDa
 	require.Equal(t, "2026-10-09", page.Daily[1].Date)
 	require.Equal(t, bc.Decimal("0.1234567891"), page.Daily[1].SettledCredits)
 	require.EqualValues(t, 1, page.Daily[1].RequestCount)
+	require.Len(t, page.ByModel, 1)
+	model := page.ByModel[0]
+	require.Equal(t, "gpt-6-sol", model.Model)
+	require.EqualValues(t, 2, model.RequestCount)
+	require.Equal(t, bc.Decimal("0.1234567892"), model.Credits)
+	require.Equal(t, bc.Decimal("0.1234567891"), model.SettledCredits)
+	require.Equal(t, bc.Decimal("0.0000000001"), model.PendingCredits)
+	require.Equal(t, bc.Decimal("0"), model.WaivedCredits)
 	q.Page = 2
 	page, err = repo.ListGatewayBillingUsage(ctx, q)
 	require.NoError(t, err)
 	require.Equal(t, "own-yesterday", page.Items[0].OperationID)
 	require.NotNil(t, page.Items[0].SettledAt, "paid charges report the API payment confirmation time")
 	require.Len(t, page.Daily, 2, "daily totals must not depend on the selected item page")
+	require.Equal(t, []service.GatewayBillingUsageModel{model}, page.ByModel)
 	q.Page = 1
 	q.OperationID = "other-tenant"
 	page, err = repo.ListGatewayBillingUsage(ctx, q)
@@ -75,14 +84,63 @@ func TestBillingCenterUsageDetailsIsolateVerifiedIdentityAndGroupLocalCalendarDa
 	require.Zero(t, page.Total)
 	require.Empty(t, page.Items)
 	require.Empty(t, page.Daily)
+	require.Equal(t, []service.GatewayBillingUsageModel{}, page.ByModel)
+	encoded, err := json.Marshal(page)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"by_model":[]`)
 	q.OperationID = "own-today"
 	page, err = repo.ListGatewayBillingUsage(ctx, q)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, page.Total)
 	require.Len(t, page.Daily, 1)
+	require.Len(t, page.ByModel, 1)
+	require.Equal(t, page.Daily[0].GatewayBillingUsageTotals, page.ByModel[0].GatewayBillingUsageTotals)
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM billing_center_outbox`).Scan(&count))
 	require.Zero(t, count, "a financial read never creates a bill or dispatches a supplier")
+}
+
+func TestBillingCenterUsageDetailsByModelUsesFullRangeAndDisplayedNames(t *testing.T) {
+	_, db := billingCenterTestRepository(t)
+	gatewayBillingUsageSchema(t, db)
+	start := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
+	q := service.GatewayBillingUsageQuery{
+		Identity: service.GatewayBillingUsageIdentity{Issuer: "https://auth.example", Subject: "user-a", Tenant: "tenant-a", AppID: "app-a"},
+		Start:    start, End: start.Add(time.Hour), Timezone: "UTC", Page: 1, PageSize: 1,
+	}
+	for _, entry := range []struct {
+		operation, state, credits string
+		at                        time.Time
+	}{
+		{"too-early", "settled", "999", start.Add(-time.Second)},
+		{"first", "settled", "1.25", start},
+		{"pending", "settlement_pending", "0.5", start.Add(time.Minute)},
+		{"released", "released", "2.75", start.Add(2 * time.Minute)},
+		{"fallback", "settled", "3.5", start.Add(3 * time.Minute)},
+		{"too-late", "settled", "999", q.End},
+	} {
+		seedGatewayBillingUsageQuery(t, db, entry.operation, q.Identity.Issuer, q.Identity.Subject, q.Identity.Tenant, q.Identity.AppID, entry.state, entry.credits, entry.at)
+	}
+	_, err := db.Exec(`UPDATE gateway_usage_ledger SET requested_model='',model='kimi/kimi-k3' WHERE request_id='fallback'`)
+	require.NoError(t, err)
+	repo := NewGatewayBillingUsageRepository(db)
+	page, err := repo.ListGatewayBillingUsage(context.Background(), q)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, page.Total)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, "kimi/kimi-k3", page.Items[0].Model)
+	encoded, err := json.Marshal(page.ByModel)
+	require.NoError(t, err)
+	require.JSONEq(t, `[
+	  {"model":"gpt-6-sol","request_count":3,"credits":"4.5000000000","settled_credits":"1.2500000000","pending_credits":"0.5000000000","waived_credits":"2.7500000000"},
+	  {"model":"kimi/kimi-k3","request_count":1,"credits":"3.5000000000","settled_credits":"3.5000000000","pending_credits":"0","waived_credits":"0"}
+	]`, string(encoded))
+	q.Page = 5
+	beyond, err := repo.ListGatewayBillingUsage(context.Background(), q)
+	require.NoError(t, err)
+	require.Empty(t, beyond.Items)
+	require.Equal(t, page.Total, beyond.Total)
+	require.Equal(t, page.ByModel, beyond.ByModel)
 }
 
 func TestBillingCenterUsageDetailMigrationOnlyBackfillsUnambiguousMeasuredEvidence(t *testing.T) {

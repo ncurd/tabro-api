@@ -137,7 +137,27 @@
                   </template>
                 </td>
                 <template v-else>
-                <td class="whitespace-nowrap px-4 py-3 text-gray-500 dark:text-gray-400">✦ / 1M tokens</td>
+                <td class="whitespace-nowrap px-4 py-3 text-gray-500 dark:text-gray-400">
+                  <div>✦ / 1M tokens<span v-if="model.token_tiers?.length"> · 输入 ≤ {{ model.token_tiers[0].above_input_tokens.toLocaleString('zh-CN') }}</span></div>
+                  <div v-if="model.off_peak_multiplier" class="mt-1 text-xs">
+                    表中为忙时价，闲时乘 {{ model.off_peak_multiplier }}。按响应完成时间计算。<br />
+                    北京时间周一至周五 09:00–12:00、14:00–18:00 为忙时，节假日除外。
+                  </div>
+                  <div v-if="model.thinking_output_price_per_million != null">思考输出 {{ formatPrice(model, model.thinking_output_price_per_million) }}</div>
+                  <div v-if="model.cache_write_1h_price_per_million != null">1 小时缓存写入 {{ formatPrice(model, model.cache_write_1h_price_per_million) }}</div>
+                  <div v-if="model.explicit_cache_read_price_per_million != null">显式缓存读取 {{ formatPrice(model, model.explicit_cache_read_price_per_million) }}</div>
+                  <details v-if="model.token_tiers?.length" class="mt-1 text-xs">
+                    <summary class="cursor-pointer text-primary-600">更多输入档位（整次按所在档计费）</summary>
+                    <div v-for="(tier, i) in model.token_tiers" :key="tier.above_input_tokens" class="mt-2">
+                      <div class="font-medium">{{ tier.above_input_tokens.toLocaleString('zh-CN') }} &lt; 输入<span v-if="model.token_tiers[i + 1]"> ≤ {{ model.token_tiers[i + 1].above_input_tokens.toLocaleString('zh-CN') }}</span></div>
+                      <div>输入 {{ formatPrice(model, tier.input_price_per_million) }} · 输出 {{ formatPrice(model, tier.output_price_per_million) }}</div>
+                      <div v-if="tier.thinking_output_price_per_million != null">思考输出 {{ formatPrice(model, tier.thinking_output_price_per_million) }}</div>
+                      <div v-if="tier.cache_read_price_per_million != null">缓存读取 {{ formatPrice(model, tier.cache_read_price_per_million) }}</div>
+                      <div v-if="tier.cache_write_price_per_million != null">缓存写入 {{ formatPrice(model, tier.cache_write_price_per_million) }}</div>
+                      <div v-if="tier.explicit_cache_read_price_per_million != null">显式缓存读取 {{ formatPrice(model, tier.explicit_cache_read_price_per_million) }}</div>
+                    </div>
+                  </details>
+                </td>
                 <td class="whitespace-nowrap px-4 py-3 text-right tabular-nums text-gray-700 dark:text-gray-200">{{ formatPrice(model, model.input_price_per_million) }}</td>
                 <td class="whitespace-nowrap px-4 py-3 text-right tabular-nums text-gray-700 dark:text-gray-200">{{ formatPrice(model, model.output_price_per_million) }}</td>
                 <td class="whitespace-nowrap px-4 py-3 text-right tabular-nums text-gray-700 dark:text-gray-200">{{ formatPrice(model, model.cache_write_price_per_million) }}</td>

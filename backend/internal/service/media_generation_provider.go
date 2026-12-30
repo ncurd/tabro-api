@@ -188,6 +188,9 @@ func buildDashScopeVideoRequest(req VideoGenerationRequest) ([]byte, error) {
 	if len(req.Media) > 0 {
 		input["media"] = req.Media
 	}
+	if err := prepareDashScopeVideoInput(req, input); err != nil {
+		return nil, err
+	}
 
 	parameters := map[string]any{}
 	if req.Duration != 0 {

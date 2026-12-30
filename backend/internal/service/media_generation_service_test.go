@@ -74,8 +74,8 @@ func TestMediaGenerationServiceCreateDashScopeVideoJob(t *testing.T) {
 		UserID:      1,
 		APIKeyID:    2,
 		GroupID:     int64PtrForMediaGenerationTest(3),
-		RequestJSON: []byte(`{"model":"happyhorse-1.0-r2v","prompt":"draw"}`),
-	}, account, VideoGenerationRequest{Model: "happyhorse-1.0-r2v", Prompt: "draw"})
+		RequestJSON: []byte(`{"model":"happyhorse-1.0-r2v","prompt":"draw","media":[{"type":"reference_image","url":"https://example.com/ref.jpg"}]}`),
+	}, account, VideoGenerationRequest{Model: "happyhorse-1.0-r2v", Prompt: "draw", Media: []VideoGenerationMedia{{Type: "reference_image", URL: "https://example.com/ref.jpg"}}})
 
 	require.NoError(t, err)
 	require.NotNil(t, job)

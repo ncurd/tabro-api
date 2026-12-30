@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -66,5 +67,34 @@ func TestFrontendAndBackendAliyunSuggestionsStayInSync(t *testing.T) {
 	}
 	if !reflect.DeepEqual(DefaultTextModelIDs(), frontendIDs) {
 		t.Fatal("frontend suggestions differ from the documented backend catalogue")
+	}
+	raw, err = os.ReadFile(filepath.Join(filepath.Dir(path), "aliyunBeijingTextModels.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beijingIDs []string
+	for _, model := range textModels {
+		if model.DefaultSuggestion && model.BeijingOnly {
+			beijingIDs = append(beijingIDs, model.ID)
+		}
+	}
+	if err = json.Unmarshal(raw, &frontendIDs); err != nil || !slices.Equal(beijingIDs, frontendIDs) {
+		t.Fatal("Beijing-only suggestions differ from the backend catalogue", err)
+	}
+}
+
+func TestBeijingTextModelSuggestionsAndHistoricalMappings(t *testing.T) {
+	beijing := CompatibleModelIDs("https://dashscope.aliyuncs.com/compatible-mode/v1")
+	workspace := CompatibleModelIDs("https://workspace.cn-beijing.maas.aliyuncs.cn/compatible-mode/v1")
+	overseas := CompatibleModelIDs("https://workspace.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1")
+	for _, id := range []string{"MiniMax/MiniMax-M4", "kimi/kimi-k3.1-pro", "ZHIPU/GLM-5.4", "stepfun/step-5", "qwen3.5-ocr"} {
+		if !slices.Contains(beijing, id) || !slices.Contains(workspace, id) || slices.Contains(overseas, id) {
+			t.Errorf("%q is not scoped to Beijing", id)
+		}
+	}
+	for _, id := range []string{"qwen3-coder-next", "qwen4-max-preview", "qwen4.0-max-preview", "qwen3.6-max-preview"} {
+		if _, ok := LookupTextModel(id); !ok || slices.Contains(beijing, id) {
+			t.Errorf("retired model %q should remain available only through explicit mappings", id)
+		}
 	}
 }

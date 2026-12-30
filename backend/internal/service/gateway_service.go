@@ -9079,15 +9079,8 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 				!strings.HasPrefix(strings.ToLower(resolveAccountUpstreamModel(&acc, model)), "gemini-") {
 				return
 			}
-			if groupID != nil && s.channelService != nil {
-				mapping := s.channelService.ResolveChannelMapping(catalogueCtx, *groupID, model)
-				billingModel := billingModelForRestriction(mapping.BillingModelSource, model, mapping.MappedModel)
-				if mapping.BillingModelSource == BillingModelSourceUpstream {
-					billingModel = resolveAccountUpstreamModel(&acc, model)
-				}
-				if billingModel != "" && s.channelService.IsModelRestricted(catalogueCtx, *groupID, billingModel) {
-					return
-				}
+			if groupID != nil && !gatewayCatalogueAllowsModel(catalogueCtx, s.channelService, *groupID, &acc, model) {
+				return
 			}
 			modelSet[model] = struct{}{}
 		}

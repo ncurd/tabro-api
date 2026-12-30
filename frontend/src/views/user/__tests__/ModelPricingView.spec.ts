@@ -22,6 +22,32 @@ function mountPricing() {
 describe('ModelPricingView media prices', () => {
   beforeEach(() => getAvailable.mockReset())
 
+  it('displays quoted input tiers, cache rates and time windows without another conversion', async () => {
+    getAvailable.mockResolvedValue({ groups: [{
+      id: 1, name: '北京', platform: 'openai', rate_multiplier: 1, effective_rate_multiplier: 70,
+      models: [
+        { id: 'qwen3.7-flash', pricing_available: true, billing_mode: 'token',
+          input_price_per_million: 2.2, output_price_per_million: 8.8,
+          token_tiers: [
+            { above_input_tokens: 32000, input_price_per_million: 6.6, output_price_per_million: 26.4, explicit_cache_read_price_per_million: 0.66 },
+            { above_input_tokens: 256000, input_price_per_million: 13.2, output_price_per_million: 52.8 }
+          ] },
+        { id: 'deepseek-v4.1-flash-1214', pricing_available: true, billing_mode: 'token',
+          input_price_per_million: 22, output_price_per_million: 88, off_peak_multiplier: 0.5 }
+      ]
+    }] })
+    const wrapper = mountPricing()
+    await flushPromises()
+    expect(wrapper.text()).toContain('输入 ≤ 32,000')
+    const details = wrapper.get('details').text()
+    expect(details).toContain('32,000 < 输入 ≤ 256,000')
+    expect(details).toContain('输入 6.6000 ✦ · 输出 26.4000 ✦')
+    expect(details).toContain('显式缓存读取 0.6600 ✦')
+    expect(details).toContain('输出 52.8000 ✦')
+    expect(wrapper.text()).toContain('闲时乘 0.5')
+    expect(wrapper.text()).toContain('按响应完成时间计算')
+  })
+
   it('displays and refreshes backend token prices for GPT-6 Sol/Luna and Opus 5.5 without applying the group multiplier again', async () => {
     // Values are already adjusted by the backend and deliberately differ from list prices.
     const models = ['gpt-6-sol', 'gpt-6-luna', 'claude-opus-5-5'].map(id => ({

@@ -15,7 +15,9 @@ const (
 
 // ResolvedPricing 统一定价解析结果
 type ResolvedPricing struct {
-	Error error `json:"-"`
+	manualPrice       *AdminModelPrice // For displaying the optional rates before request-specific selection.
+	OffPeakMultiplier float64          `json:"off_peak_multiplier,omitempty"`
+	Error             error            `json:"-"`
 	// Explicit administrator units also apply to public model aliases.
 	PriceUnit                 string   `json:"price_unit,omitempty"`
 	InputAudioPricePerSecond  *float64 `json:"input_audio_price_per_second,omitempty"`
@@ -76,6 +78,20 @@ type PricingInput struct {
 // 2. 应用管理员基础价
 // 3. 如果指定了 GroupID，查找渠道定价并覆盖
 func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) *ResolvedPricing {
+	var price *ChannelModelPricing
+	if r.modelPolicies != nil {
+		var err error
+		price, err = r.modelPolicies.GetPricing(ctx, input.Model)
+		if err != nil {
+			return &ResolvedPricing{Error: err}
+		}
+	}
+	return r.resolveWithPolicy(ctx, input, price)
+}
+
+// resolveWithPolicy also accepts a price read as part of a single batch.
+// The user catalogue uses the same override order as a live request.
+func (r *ModelPricingResolver) resolveWithPolicy(ctx context.Context, input PricingInput, price *ChannelModelPricing) *ResolvedPricing {
 	// 1. 获取基础定价
 	basePricing, source := r.resolveBasePricing(input.Model)
 
@@ -85,27 +101,20 @@ func (r *ModelPricingResolver) Resolve(ctx context.Context, input PricingInput) 
 		Source:                 source,
 		SupportsCacheBreakdown: basePricing != nil && basePricing.SupportsCacheBreakdown,
 	}
-	if r.modelPolicies != nil {
-		price, err := r.modelPolicies.GetPricing(ctx, input.Model)
-		if err != nil {
-			resolved.Error = err
-			return resolved
-		}
-		if price != nil {
-			resolved.Source, resolved.Mode = PricingSourceManual, price.BillingMode
-			resolved.PriceUnit = price.PriceUnit
-			if price.BillingMode == BillingModeDuration {
-				r.applyDurationOverrides(price, resolved)
-			} else if price.BillingMode == BillingModeToken {
-				r.applyManualTokenOverrides(price, resolved)
-			} else {
-				r.applyRequestTierOverrides(price, resolved)
-			}
+	if price != nil {
+		resolved.Source, resolved.Mode = PricingSourceManual, price.BillingMode
+		resolved.PriceUnit = price.PriceUnit
+		if price.BillingMode == BillingModeDuration {
+			r.applyDurationOverrides(price, resolved)
+		} else if price.BillingMode == BillingModeToken {
+			r.applyManualTokenOverrides(price, resolved)
+		} else {
+			r.applyRequestTierOverrides(price, resolved)
 		}
 	}
 
 	// 2. 如果有 GroupID，尝试渠道覆盖
-	if input.GroupID != nil {
+	if input.GroupID != nil && r.channelService != nil {
 		r.applyChannelOverrides(ctx, *input.GroupID, input.Model, resolved)
 	}
 
@@ -129,13 +138,25 @@ func copyDurationPrice(price *float64) *float64 {
 	return &value
 }
 
-// Administrator token prices are flat rates, independent of automatic model
-// tiers. Keep optional cache defaults and dormant catalogue metadata so a
-// higher-priority channel rule can retain its existing tier semantics.
+// Apply the administrator's first band even when additional input tiers
+// exist. Automatic tiers and service-tier multipliers stay dormant.
 func (r *ModelPricingResolver) applyManualTokenOverrides(price *ChannelModelPricing, resolved *ResolvedPricing) {
-	r.applyTokenOverrides(price, resolved)
+	flat := *price
+	flat.Intervals = nil
+	r.applyTokenOverrides(&flat, resolved)
+	resolved.Intervals = price.Intervals
 	base := resolved.BasePricing
 	base.FlatTokenPrices = true
+	if p := price.manualPrice; p != nil {
+		resolved.manualPrice = p
+		if p.OffPeakMultiplier != nil {
+			resolved.OffPeakMultiplier = *p.OffPeakMultiplier
+		}
+		if p.CacheWrite1hPricePerMillion != nil {
+			base.CacheCreation1hPrice = *p.CacheWrite1hPricePerMillion / pricePerMillionMultiplier
+			resolved.SupportsCacheBreakdown, base.SupportsCacheBreakdown = true, true
+		}
+	}
 	if base.HasImageOutputPricing || base.ImageOutputPricePerToken != 0 {
 		base.ImageOutputPricePerToken = base.OutputPricePerToken
 		base.HasImageOutputPricing = true
@@ -161,6 +182,8 @@ func (r *ModelPricingResolver) applyChannelOverrides(ctx context.Context, groupI
 	}
 
 	resolved.Source = PricingSourceChannel
+	resolved.manualPrice, resolved.OffPeakMultiplier = nil, 0
+	resolved.Intervals, resolved.RequestTiers = nil, nil
 	resolved.Mode = chPricing.BillingMode
 	resolved.PriceUnit = chPricing.PriceUnit
 	resolved.InputAudioPricePerSecond, resolved.OutputAudioPricePerSecond, resolved.OutputVideoPricePerSecond = nil, nil, nil
@@ -277,7 +300,11 @@ func (r *ModelPricingResolver) GetIntervalPricing(resolved *ResolvedPricing, tot
 		return resolved.BasePricing
 	}
 
-	return intervalToModelPricing(iv, resolved.BasePricing, resolved.SupportsCacheBreakdown)
+	price := intervalToModelPricing(iv, resolved.BasePricing, resolved.SupportsCacheBreakdown)
+	if price.FlatTokenPrices && price.HasImageOutputPricing {
+		price.ImageOutputPricePerToken = price.OutputPricePerToken
+	}
+	return price
 }
 
 // intervalToModelPricing 将区间定价转换为 ModelPricing

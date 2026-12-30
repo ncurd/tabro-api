@@ -75,6 +75,11 @@ type AvailableModelPricingGroup struct {
 }
 
 type AvailableModelPricingModel struct {
+	TokenTiers                       []AdminModelTokenTier       `json:"token_tiers,omitempty"`
+	CacheWrite1hPricePerMillion      *float64                    `json:"cache_write_1h_price_per_million,omitempty"`
+	ExplicitCacheReadPricePerMillion *float64                    `json:"explicit_cache_read_price_per_million,omitempty"`
+	ThinkingOutputPricePerMillion    *float64                    `json:"thinking_output_price_per_million,omitempty"`
+	OffPeakMultiplier                float64                     `json:"off_peak_multiplier,omitempty"`
 	Error                            error                       `json:"-"`
 	ID                               string                      `json:"id"`
 	PricingAvailable                 bool                        `json:"pricing_available"`
@@ -105,7 +110,7 @@ type AvailableModelPricingTier struct {
 	MaxTokens *int    `json:"max_tokens,omitempty"`
 }
 
-func (s *ModelPricingPageService) ListAvailablePricing(ctx context.Context, userID int64) (*AvailableModelPricingResponse, error) {
+func (s *ModelPricingPageService) pricingConversion(ctx context.Context) (bool, float64, error) {
 	// Read the same validated policy used when freezing request prices. A failed
 	// settings read must not publish local prices as if Auth conversion were off.
 	policy := defaultOIDCBillingPolicy()
@@ -113,15 +118,26 @@ func (s *ModelPricingPageService) ListAvailablePricing(ctx context.Context, user
 		var err error
 		policy, err = s.billingPolicy.GetOIDCBillingPolicy(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("get model pricing billing policy: %w", err)
+			return false, 0, fmt.Errorf("get model pricing billing policy: %w", err)
 		}
 	}
 	oidcRate := 1.0
 	if policy.Enabled {
 		if !finiteNonnegativeCredit(policy.RateMultiplier) || policy.RateMultiplier <= 0 {
-			return nil, fmt.Errorf("invalid model pricing OIDC billing multiplier")
+			return false, 0, fmt.Errorf("invalid model pricing OIDC billing multiplier")
 		}
 		oidcRate = policy.RateMultiplier
+	}
+	return policy.Enabled, oidcRate, nil
+}
+
+func (s *ModelPricingPageService) ListAvailablePricing(ctx context.Context, userID int64) (*AvailableModelPricingResponse, error) {
+	enabled, oidcRate, err := s.pricingConversion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if enabled {
+		ctx = context.WithValue(ctx, oidcBillingMultiplierContextKey{}, oidcRate)
 	}
 
 	groups, err := s.groupProvider.GetModelPricingGroups(ctx, userID)
@@ -136,7 +152,7 @@ func (s *ModelPricingPageService) ListAvailablePricing(ctx context.Context, user
 
 	resp := &AvailableModelPricingResponse{
 		Groups:                    make([]AvailableModelPricingGroup, 0, len(groups)),
-		OIDCBillingEnabled:        policy.Enabled,
+		OIDCBillingEnabled:        enabled,
 		OIDCBillingRateMultiplier: oidcRate,
 	}
 
@@ -146,7 +162,7 @@ func (s *ModelPricingPageService) ListAvailablePricing(ctx context.Context, user
 		if rate, ok := userRates[group.ID]; ok {
 			effectiveRate = rate
 		}
-		if policy.Enabled {
+		if enabled {
 			if !finiteNonnegativeCredit(effectiveRate) || !finiteNonnegativeCredit(effectiveRate*oidcRate) {
 				return nil, fmt.Errorf("invalid model pricing credit multiplier for group %d", group.ID)
 			}
@@ -204,7 +220,7 @@ func (s *ModelPricingPageService) ListAvailablePricing(ctx context.Context, user
 				return nil, fmt.Errorf("resolve model price: %w", model.Error)
 			}
 			model.ID = modelID
-			if policy.Enabled && !finiteConvertedModelPricing(model) {
+			if enabled && !finiteConvertedModelPricing(model) {
 				return nil, fmt.Errorf("invalid converted model price for group %d model %q", group.ID, modelID)
 			}
 			models = append(models, model)
@@ -242,7 +258,14 @@ func finiteConvertedModelPricing(model AvailableModelPricingModel) bool {
 	if model.UnitPrice != nil {
 		prices = append(prices, *model.UnitPrice)
 	}
-	for _, price := range []*float64{model.InputAudioPricePerSecond, model.OutputAudioPricePerSecond, model.OutputVideoPricePerSecond} {
+	for _, band := range model.TokenTiers {
+		for _, rate := range []*float64{band.InputPricePerMillion, band.OutputPricePerMillion, band.CacheWritePricePerMillion, band.CacheReadPricePerMillion, band.ExplicitCacheReadPricePerMillion, band.ThinkingOutputPricePerMillion} {
+			if rate != nil && !finiteNonnegativeCredit(*rate) {
+				return false
+			}
+		}
+	}
+	for _, price := range []*float64{model.InputAudioPricePerSecond, model.OutputAudioPricePerSecond, model.OutputVideoPricePerSecond, model.CacheWrite1hPricePerMillion, model.ExplicitCacheReadPricePerMillion, model.ThinkingOutputPricePerMillion} {
 		if price != nil {
 			prices = append(prices, *price)
 		}
@@ -281,6 +304,21 @@ func (s *ModelPricingPageService) availableModelIDsForGroup(ctx context.Context,
 		}
 	}
 	if !hasMapping {
+		if defaultPlatform == "aliyun" {
+			// A Beijing workspace includes both the shared text catalogue and
+			// regional releases. Keep overseas-only groups on their own list.
+			var baseURL string
+			for i := range accounts {
+				rawURL := accounts[i].GetCredential("base_url")
+				if accounts[i].Type != AccountTypeOAuth && aliyun.IsBeijingTextEndpoint(rawURL) {
+					baseURL = rawURL
+					if aliyun.IsBeijingImageEndpoint(rawURL) {
+						break
+					}
+				}
+			}
+			return aliyun.CompatibleModelIDs(baseURL)
+		}
 		return defaultModelIDsForPricingPlatform(defaultPlatform)
 	}
 
@@ -414,6 +452,15 @@ func (s *ModelPricingPageService) resolveModelPricing(ctx context.Context, group
 	}
 
 	result.PricingAvailable = true
+	if p := resolved.manualPrice; p != nil {
+		result.OffPeakMultiplier = resolved.OffPeakMultiplier
+		result.CacheWrite1hPricePerMillion = multiplyPrice(p.CacheWrite1hPricePerMillion, effectiveRate)
+		result.ExplicitCacheReadPricePerMillion = multiplyPrice(p.ExplicitCacheReadPricePerMillion, effectiveRate)
+		result.ThinkingOutputPricePerMillion = multiplyPrice(p.ThinkingOutputPricePerMillion, effectiveRate)
+		for _, tier := range p.TokenTiers {
+			result.TokenTiers = append(result.TokenTiers, tier.scaled(effectiveRate))
+		}
+	}
 	result.InputPricePerMillion = toEffectivePerMillion(pricing.InputPricePerToken, effectiveRate)
 	result.OutputPricePerMillion = toEffectivePerMillion(pricing.OutputPricePerToken, effectiveRate)
 	result.CacheWritePricePerMillion = toEffectivePerMillion(pricing.CacheCreationPricePerToken, effectiveRate)

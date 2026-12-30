@@ -22,6 +22,7 @@ import (
 
 	bc "github.com/Wei-Shaw/sub2api/internal/billingcenter"
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyun"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -226,6 +227,7 @@ type OpenAIUsage struct {
 
 // OpenAIForwardResult represents the result of forwarding
 type OpenAIForwardResult struct {
+	aliyunPricing aliyunPricingOptions
 	// ImageUsage is separate from the orchestration model's Usage on OAuth.
 	ImageUsage              *OpenAIUsage
 	ImageOrchestrationModel string
@@ -3277,6 +3279,10 @@ func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.
 	}
 	targetURL = appendOpenAIResponsesRequestPathSuffix(targetURL, openAIResponsesRequestPathSuffix(c))
 
+	return s.newOpenAIUpstreamPost(ctx, c, account, targetURL, body, token, promptCacheKey, isCodexCLI)
+}
+
+func (s *OpenAIGatewayService) newOpenAIUpstreamPost(ctx context.Context, c *gin.Context, account *Account, targetURL string, body []byte, token, promptCacheKey string, isCodexCLI bool) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -4380,6 +4386,13 @@ func (s *OpenAIGatewayService) buildUpstreamImagesGenerationsRequest(
 				return nil, err
 			}
 			targetURL = buildOpenAIImagesGenerationsURL(validatedURL)
+			if aliyun.IsBeijingImageEndpoint(validatedURL) && aliyun.IsNativeImageModel(gjson.GetBytes(body, "model").String()) {
+				targetURL = strings.TrimSuffix(strings.TrimRight(validatedURL, "/"), "/compatible-mode/v1") + dashScopeImagePath
+				body, err = dashScopeImageBody(body)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 
@@ -4446,6 +4459,11 @@ func (s *OpenAIGatewayService) forwardImagesGenerations(ctx context.Context, c *
 	}
 	originalModel := firstNonEmpty(strings.TrimSpace(gjson.GetBytes(body, "model").String()), "gpt-image-2")
 	upstreamModel := resolveOpenAIForwardModel(account, originalModel, defaultMappedModel)
+	if aliyun.IsBeijingImageEndpoint(account.GetOpenAIBaseURL()) {
+		if err := validateAliyunImageRequest(upstreamModel, body); err != nil {
+			return nil, nil, err
+		}
+	}
 	if upstreamModel != gjson.GetBytes(body, "model").String() {
 		var err error
 		body, err = sjson.SetBytes(body, "model", upstreamModel)
@@ -4533,6 +4551,30 @@ func (s *OpenAIGatewayService) forwardImagesAPIKey(ctx context.Context, c *gin.C
 		return respBody, nil, fmt.Errorf("openai images upstream returned status %d", resp.StatusCode)
 	}
 
+	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	var imageCount int
+	imageSize := normalizeOpenAIImageSize(gjson.GetBytes(body, "size").String())
+	if aliyun.IsImageModel(model) && aliyun.IsBeijingImageEndpoint(account.GetOpenAIBaseURL()) {
+		var err error
+		if aliyun.IsNativeImageModel(model) {
+			if id := gjson.GetBytes(respBody, "request_id").String(); id != "" {
+				resp.Header.Set("x-request-id", id)
+			}
+			respBody, err = dashScopeImageResult(respBody)
+			if err != nil {
+				return nil, nil, err
+			}
+			resp.Header.Del("Content-Length")
+		}
+		imageCount, imageSize, err = aliyunImageUsage(model, respBody)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else if bc.IsCentral(ctx) {
+		imageCount = len(gjson.GetBytes(respBody, "data").Array())
+	} else {
+		imageCount = resolveOpenAIImagesCount(body, respBody)
+	}
 	if writeOriginal && c != nil {
 		writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 		contentType := resp.Header.Get("Content-Type")
@@ -4542,7 +4584,6 @@ func (s *OpenAIGatewayService) forwardImagesAPIKey(ctx context.Context, c *gin.C
 		c.Data(resp.StatusCode, contentType, respBody)
 	}
 
-	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	if model == "" {
 		model = "gpt-image-2"
 	}
@@ -4552,11 +4593,8 @@ func (s *OpenAIGatewayService) forwardImagesAPIKey(ctx context.Context, c *gin.C
 		ImageBillingTier: billingImageTier(body),
 		ResponseHeaders:  resp.Header.Clone(),
 		Duration:         time.Since(upstreamStart),
-		ImageCount:       resolveOpenAIImagesCount(body, respBody),
-		ImageSize:        normalizeOpenAIImageSize(gjson.GetBytes(body, "size").String()),
-	}
-	if bc.IsCentral(ctx) {
-		result.ImageCount = len(gjson.GetBytes(respBody, "data").Array())
+		ImageCount:       imageCount,
+		ImageSize:        imageSize,
 	}
 	if usage, ok := extractOpenAIImageUsageFromJSONBytes(respBody); ok {
 		if !usage.ImageUsageComplete {
@@ -5128,6 +5166,7 @@ type OpenAIRecordUsageInput struct {
 // RecordUsage records usage and deducts balance
 func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRecordUsageInput) error {
 	result := input.Result
+	ctx = withAliyunPricingOptions(ctx, result.aliyunPricing)
 
 	// 跳过所有 token 均为零的用量记录——上游未返回 usage 时不应写入数据库
 	if result.Usage.InputTokens == 0 && result.Usage.OutputTokens == 0 &&
@@ -5209,6 +5248,11 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		if err == nil {
 			tokens = openAIUsageBillingTokens(billedUsage)
 			actualInputTokens = tokens.InputTokens
+		}
+	} else if result.ImageCount > 0 && (aliyun.IsImageModel(billingModel) || aliyun.IsImageModel(result.UpstreamModel)) {
+		cost, err = s.calculateAliyunImageCost(ctx, input, billingModel, multiplier)
+		if err != nil {
+			return fmt.Errorf("Aliyun Image usage cannot be priced: %w", err)
 		}
 	} else if result.ImageCount > 0 {
 		var groupConfig *ImagePriceConfig

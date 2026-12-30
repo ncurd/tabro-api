@@ -777,6 +777,9 @@ func (s *BillingService) calculateTokenCost(resolved *ResolvedPricing, input Cos
 	// 长上下文定价仅在无区间定价时应用（区间定价已包含上下文分层）
 	applyLongCtx := len(resolved.Intervals) == 0
 
+	if resolved.OffPeakMultiplier > 0 && !aliyunPeakTime(aliyunResponseTime(input.Ctx)) {
+		pricing = discountedTokenPricing(pricing, resolved.OffPeakMultiplier)
+	}
 	return s.computeTokenBreakdown(pricing, input.Tokens, input.RateMultiplier, input.ServiceTier, applyLongCtx), nil
 }
 

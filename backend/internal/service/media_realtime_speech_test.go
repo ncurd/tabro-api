@@ -159,6 +159,55 @@ func TestRealtimeASRRejectsModelMismatchAndUnsupportedProtocolBeforeDial(t *test
 	}
 }
 
+func TestRealtimeASR8KChecksMappedSampleRateBeforeAdmission(t *testing.T) {
+	for _, model := range []string{"paraformer-realtime-8k-v2", "fun-asr-flash-8k-realtime", "fun-asr-flash-8k-realtime-2026-01-28"} {
+		t.Run(model, func(t *testing.T) {
+			require.Contains(t, DefaultMediaModels(PlatformDashScope), model)
+			require.Equal(t, []string{SpeechTaskTranscriptionStreaming8K}, implementedSpeechTasks(model))
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			task := uuid.NewString()
+			svc, repo, account, meta := realtimeSpeechFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				conn, err := ws.Accept(w, r, nil)
+				require.NoError(t, err)
+				defer func() { _ = conn.CloseNow() }()
+				_, start, err := conn.Read(ctx)
+				require.NoError(t, err)
+				require.Equal(t, model, gjson.GetBytes(start, "payload.model").String())
+				require.EqualValues(t, 8000, gjson.GetBytes(start, "payload.parameters.sample_rate").Int())
+				speechJSON(t, conn, ctx, map[string]any{"header": map[string]any{"event": "task-started", "task_id": task}})
+				kind, pcm, err := conn.Read(ctx)
+				require.NoError(t, err)
+				require.Equal(t, ws.MessageBinary, kind)
+				require.Len(t, pcm, 8000*2)
+				_, end, err := conn.Read(ctx)
+				require.NoError(t, err)
+				require.Equal(t, "finish-task", gjson.GetBytes(end, "header.action").String())
+				speechJSON(t, conn, ctx, map[string]any{"header": map[string]any{"event": "task-finished", "task_id": task},
+					"payload": map[string]any{"usage": map[string]any{"duration": 1}}})
+			})
+			normal := speechStart("public-listen", task)
+			narrow := bytes.Replace(normal, []byte(`"sample_rate":16000`), []byte(`"sample_rate":8000`), 1)
+			client := &speechTestClient{incoming: make(chan speechTestFrame, 2)}
+			client.onWrite = func(data []byte) {
+				if gjson.GetBytes(data, "header.event").String() == "task-started" {
+					client.incoming <- speechTestFrame{ws.MessageBinary, make([]byte, 8000*2)}
+					client.incoming <- speechTestFrame{ws.MessageText, speechFinish(task)}
+				}
+			}
+			require.ErrorContains(t, svc.StreamAudioTranscription(ctx, meta, account, "public-listen", narrow, client), "16000 Hz")
+			account.Credentials["model_mapping"] = map[string]any{"public-listen": model}
+			require.ErrorContains(t, svc.StreamAudioTranscription(ctx, meta, account, "public-listen", normal, client), "8000 Hz")
+			require.Empty(t, repo.created)
+			require.NoError(t, svc.StreamAudioTranscription(ctx, meta, account, "public-listen", narrow, client))
+			require.Len(t, repo.created, 1)
+			job := repo.jobs[repo.created[0].PublicID]
+			require.Equal(t, MediaJobStatusSucceeded, job.Status)
+			require.EqualValues(t, 1, gjson.GetBytes(job.UpstreamResponseJSON, "usage.seconds").Int())
+		})
+	}
+}
+
 func TestRealtimeASRBillingDenialDoesNotStartSupplierWork(t *testing.T) {
 	svc, repo, account, meta := realtimeSpeechFixture(t, func(http.ResponseWriter, *http.Request) { t.Error("billing denial reached supplier") })
 	called := false
@@ -371,7 +420,8 @@ func TestRealtimeSpeechBoundsAndNativeModelCapabilities(t *testing.T) {
 	for _, model := range []string{"paraformer-realtime-v2", "fun-asr-realtime", "qwen-audio-3.0-asr-flash-streaming"} {
 		require.Equal(t, []string{SpeechTaskTranscriptionStreaming}, implementedSpeechTasks(model))
 	}
-	for _, model := range []string{"qwen-audio-3.1-asr-flash-streaming", "qwen3-asr-flash-realtime", "gpt-realtime", "qwen3-asr-flash", "cosyvoice-v3.5-flash", "paraformer-realtime-8k-v2"} {
+	require.Equal(t, []string{SpeechTaskTranscription}, implementedSpeechTasks("qwen3-asr-flash"))
+	for _, model := range []string{"qwen-audio-3.1-asr-flash-streaming", "qwen3-asr-flash-realtime", "gpt-realtime", "cosyvoice-v3.5-flash", "paraformer-realtime-8k-v2-invented"} {
 		require.Empty(t, implementedSpeechTasks(model))
 	}
 	q, ok, err := mediaBillingQuoteRequest("/v1/audio/transcriptions/stream", "op", []byte(`{"model":"public-listen"}`))

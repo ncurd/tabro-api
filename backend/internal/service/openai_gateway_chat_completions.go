@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	bc "github.com/Wei-Shaw/sub2api/internal/billingcenter"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/aliyun"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
@@ -37,11 +39,9 @@ var cursorResponsesUnsupportedFields = []string{
 	"stream_options",
 }
 
-// ForwardAsChatCompletions accepts a Chat Completions request body, converts it
-// to OpenAI Responses API format, forwards to the OpenAI upstream, and converts
-// the response back to Chat Completions format. All account types (OAuth and API
-// Key) go through the Responses API conversion path since the upstream only
-// exposes the /v1/responses endpoint.
+// ForwardAsChatCompletions uses Responses for OpenAI. Official Model Studio
+// accounts use their native Chat API for catalogued models, including those
+// without Responses support or with additional parameters such as translation_options.
 func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	ctx context.Context,
 	c *gin.Context,
@@ -103,13 +103,32 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	// to the resolved upstream model. The downstream codex OAuth transform will
 	// still normalize store/stream/instructions/etc.
 	isResponsesShape := !gjson.GetBytes(body, "messages").Exists() && gjson.GetBytes(body, "input").Exists()
+	var nativeModel aliyun.TextModel
+	if !isResponsesShape && account.IsOpenAIApiKey() && aliyun.IsCompatibleBaseURL(account.GetOpenAIBaseURL()) {
+		if entry, ok := aliyun.LookupTextModel(upstreamModel); ok {
+			nativeModel, upstreamModel = entry, entry.ID
+		}
+	}
+	nativeChat := nativeModel.ID != ""
+	if bc.IsCentral(ctx) && nativeModel.ID != aliyun.QwenOmniFlash {
+		for _, message := range chatReq.Messages {
+			if gjson.GetBytes(message.Content, `#(type=="input_audio")`).Exists() {
+				return nil, errors.New("audio tokens require the reserved native Omni chat model")
+			}
+		}
+	}
 
 	var (
 		responsesReq  *apicompat.ResponsesRequest
 		responsesBody []byte
 		err           error
 	)
-	if isResponsesShape {
+	if nativeChat {
+		responsesReq = &apicompat.ResponsesRequest{Model: upstreamModel, ServiceTier: chatReq.ServiceTier}
+		if effort != "" {
+			responsesReq.Reasoning = &apicompat.ResponsesReasoning{Effort: effort}
+		}
+	} else if isResponsesShape {
 		responsesBody, err = sjson.SetBytes(body, "model", upstreamModel)
 		if err != nil {
 			return nil, fmt.Errorf("rewrite model in responses-shape body: %w", err)
@@ -199,7 +218,12 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	// of the downstream request long enough to collect its terminal usage.
 	upstreamCtx, cancelUpstream := detachedCancelableStreamContext(ctx)
 	defer cancelUpstream()
-	upstreamReq, err := s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, promptCacheKey, false)
+	var upstreamReq *http.Request
+	if nativeChat {
+		upstreamReq, err = s.buildAliyunChatRequest(upstreamCtx, c, account, nativeModel, body, token, clientStream)
+	} else {
+		upstreamReq, err = s.buildUpstreamRequest(upstreamCtx, c, account, responsesBody, token, true, promptCacheKey, false)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("build upstream request: %w", err)
 	}
@@ -273,9 +297,14 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	var result *OpenAIForwardResult
 	var handleErr error
 	if clientStream {
-		result, handleErr = s.handleChatStreamingResponse(resp, c, originalModel, billingModel, upstreamModel, includeUsage, startTime)
+		result, handleErr = s.handleChatStreamingResponse(resp, c, originalModel, billingModel, upstreamModel, includeUsage, nativeChat, startTime)
+	} else if nativeChat && upstreamModel != aliyun.QwenOmniFlash && !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		result, handleErr = s.handleAliyunChatJSON(resp, c, originalModel, billingModel, upstreamModel, startTime)
 	} else {
 		result, handleErr = s.handleChatBufferedStreamingResponse(resp, c, originalModel, billingModel, upstreamModel, startTime)
+	}
+	if result != nil && nativeChat {
+		result.aliyunPricing = aliyunPricingForRequest(body)
 	}
 
 	// Propagate ServiceTier and ReasoningEffort to result for billing
@@ -416,15 +445,15 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 	}, nil
 }
 
-// handleChatStreamingResponse reads Responses SSE events from upstream,
-// converts each to Chat Completions SSE chunks, and writes them to the client.
+// handleChatStreamingResponse streams converted Responses or native Chat
+// events using the same keepalive and post-disconnect usage drain.
 func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	resp *http.Response,
 	c *gin.Context,
 	originalModel string,
 	billingModel string,
 	upstreamModel string,
-	includeUsage bool,
+	includeUsage, nativeChat bool,
 	startTime time.Time,
 ) (*OpenAIForwardResult, error) {
 	requestID := resp.Header.Get("x-request-id")
@@ -441,6 +470,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	state := apicompat.NewResponsesEventToChatState()
 	state.Model = originalModel
 	state.IncludeUsage = includeUsage
+	state.Finalized = nativeChat // Native streams already include their finish chunk.
 
 	var usage OpenAIUsage
 	var firstTokenMs *int
@@ -490,6 +520,25 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			firstTokenMs = &ms
 		}
 
+		if nativeChat {
+			line, reported, err := aliyunChatChunk(payload, originalModel, includeUsage)
+			if err != nil {
+				logger.L().Warn("invalid Model Studio stream chunk", zap.Error(err), zap.String("request_id", requestID))
+				return false
+			}
+			if reported != nil {
+				usage, sawTerminalUsage = *reported, true
+			}
+			if line != "" && !drain.isDisconnected() {
+				if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", line); err != nil {
+					drain.markDisconnected()
+				} else {
+					c.Writer.Flush()
+				}
+			}
+			return drain.isDisconnected() && sawTerminalUsage
+		}
+
 		var event apicompat.ResponsesStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			logger.L().Warn("openai chat_completions stream: failed to parse event",
@@ -535,6 +584,10 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	}
 
 	finalizeStream := func() (*OpenAIForwardResult, error) {
+		if nativeChat && !sawTerminalUsage {
+			warnIncompleteDrain()
+			return resultWithUsage(), errors.New("Model Studio stream ended without usage")
+		}
 		if drain.isDisconnected() {
 			warnIncompleteDrain()
 			return resultWithUsage(), nil

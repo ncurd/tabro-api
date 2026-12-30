@@ -1,5 +1,6 @@
 import type { AccountType } from '@/types'
 import aliyunTextModels from '@/data/aliyunTextModels.json'
+import aliyunBeijingTextModels from '@/data/aliyunBeijingTextModels.json'
 
 // =====================
 // 模型列表（硬编码，与 new-api 一致）
@@ -126,6 +127,13 @@ const zhipuModels = [
 
 // 阿里 通义千问
 const qwenModels = aliyunTextModels
+const aliyunSharedTextModels = aliyunTextModels.filter(id => !aliyunBeijingTextModels.includes(id))
+const aliyunImageModels = [
+  'qwen-image-3.0-pro', 'qwen-image-3.0', 'qwen-image-2.1-pro', 'qwen-image-2.1-turbo',
+  'wan2.7-image-pro', 'wan2.7-image', 'z-image-turbo',
+  'qwen-image-2.0-pro', 'qwen-image-2.0-pro-2026-06-22', 'qwen-image-2.0-pro-2026-04-22', 'qwen-image-2.0-pro-2026-03-03',
+  'qwen-image-2.0', 'qwen-image-2.0-2026-03-03'
+]
 
 // DeepSeek
 const deepseekModels = [
@@ -224,9 +232,18 @@ const perplexityModels = [
 
 const dashscopeModels = [
   'happywan', 'happywan-prime', 'happywan-prime-us',
-  'wan3.0-video', 'wan3.0-video-prime', 'happyhorse-1.0-r2v',
-  'qwen3-asr-flash', 'qwen3-tts-vc-2026-01-22', 'paraformer-realtime-v2', 'fun-asr-realtime',
-  'qwen-audio-3.0-asr-flash-streaming', 'qwen3-tts-flash-realtime'
+  'wan3.0-video', 'wan3.0-video-prime',
+  'happyhorse-1.1-t2v', 'happyhorse-1.1-i2v', 'happyhorse-1.1-r2v',
+  'happyhorse-1.0-t2v', 'happyhorse-1.0-i2v', 'happyhorse-1.0-r2v',
+  'wan2.7-t2v', 'wan2.7-t2v-2026-06-12', 'wan2.7-t2v-2026-04-25',
+  'wan2.7-i2v', 'wan2.7-i2v-2026-04-25', 'wan2.7-r2v', 'wan2.7-r2v-2026-06-12',
+  'qwen3-asr-flash', 'qwen-audio-3.0-asr-flash', 'fun-asr-flash-2026-06-15',
+  'paraformer-realtime-v2', 'fun-asr-realtime', 'fun-asr-realtime-2026-02-28',
+  'fun-asr-mtl-realtime-2025-12-10', 'qwen-audio-3.0-asr-flash-streaming',
+  'paraformer-realtime-8k-v2', 'fun-asr-flash-8k-realtime', 'fun-asr-flash-8k-realtime-2026-01-28',
+  'qwen3-tts-vc-2026-01-22', 'qwen3-tts-flash-realtime', 'qwen3-tts-flash',
+  'qwen-audio-3.1-tts-plus', 'qwen-audio-3.0-tts-plus', 'qwen-audio-3.0-tts-flash',
+  'cosyvoice-v3-plus', 'cosyvoice-v3-flash', 'cosyvoice-v2'
 ]
 const arkModels = ['doubao-seedance-2-0-260128', 'doubao-seedance-2-5-260628']
 const azureSpeechModels = ['azure-tts']
@@ -241,6 +258,7 @@ const allModelsList: string[] = [
   ...geminiModels,
   ...zhipuModels,
   ...qwenModels,
+  ...aliyunImageModels,
   ...deepseekModels,
   ...mistralModels,
   ...metaModels,
@@ -425,7 +443,16 @@ function isAliyunBaseUrl(baseUrl?: string): boolean {
 }
 
 export function getModelsByPlatform(platform: string, accountType?: AccountType, baseUrl?: string): string[] {
-  if (platform === 'openai' && accountType === 'apikey' && isAliyunBaseUrl(baseUrl)) return aliyunTextModels
+  if (platform === 'openai' && accountType === 'apikey' && baseUrl && isAliyunBaseUrl(baseUrl)) {
+    const url = new URL(baseUrl)
+    const beijingWorkspace = /\.cn-beijing\.maas\.aliyuncs\.(?:com|cn)$/.test(url.hostname)
+    const beijing = /^dashscope\.aliyuncs\.(?:com|cn)$/.test(url.hostname)
+      || (beijingWorkspace && !url.hostname.startsWith('token-plan.'))
+    const models = beijing ? aliyunTextModels : aliyunSharedTextModels
+    return beijing && beijingWorkspace && /^\/compatible-mode\/v1\/*$/.test(url.pathname)
+      ? [...models, ...aliyunImageModels]
+      : models
+  }
   switch (platform) {
     case 'openai': return accountType === 'oauth'
       ? openaiModels.filter(model => !retiredOpenAIOAuthModels.has(model))
@@ -461,7 +488,7 @@ export function getModelsByPlatform(platform: string, accountType?: AccountType,
 // 按平台获取预设映射
 export function getPresetMappingsByPlatform(platform: string, accountType?: AccountType, baseUrl?: string) {
   if (platform === 'qwen' || platform === 'aliyun' || platform === 'openai' && accountType === 'apikey' && isAliyunBaseUrl(baseUrl)) {
-    return aliyunTextModels.map(model => ({ label: model, from: model, to: model,
+    return getModelsByPlatform(platform, accountType, baseUrl).map(model => ({ label: model, from: model, to: model,
       color: 'bg-cyan-100 text-cyan-700 hover:bg-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-400' }))
   }
   if (['dashscope', 'volcengine_ark', 'azure_speech'].includes(platform)) return []

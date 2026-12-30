@@ -288,13 +288,33 @@ func (s *GatewayService) maximumImageCredit(ctx context.Context, quote bc.QuoteR
 				maxUnit = *tier.PerRequestPrice
 			}
 		}
-		if !configured {
-			return "", nil, fmt.Errorf("%w: image tier price unavailable", bc.ErrState)
+		if resolved.Source == PricingSourceManual && resolved.Mode == BillingModeImage && len(resolved.RequestTiers) > 0 {
+			// size=auto is decided by the provider. Reserve the most expensive
+			// output, then settle only against the measured resolution.
+			snap.ImageUnitPrices = make(map[string]float64)
+			if resolved.DefaultPriceConfigured {
+				for _, label := range []string{"1K", "2K", "4K"} {
+					snap.ImageUnitPrices[label] = resolved.DefaultPerRequestPrice
+				}
+				maxUnit = math.Max(maxUnit, resolved.DefaultPerRequestPrice)
+			}
+			for _, tier := range resolved.RequestTiers {
+				if tier.PerRequestPrice != nil {
+					snap.ImageUnitPrices[tier.TierLabel] = *tier.PerRequestPrice
+				}
+			}
+			for _, size := range []string{"1K", "2K"} {
+				if _, ok := snap.ImageUnitPrices[size]; !ok {
+					return "", nil, fmt.Errorf("%w: image tier %s price unavailable", bc.ErrState, size)
+				}
+			}
+		} else {
+			if !configured {
+				return "", nil, fmt.Errorf("%w: image tier price unavailable", bc.ErrState)
+			}
+			maxUnit = math.Max(maxUnit, selected)
+			snap.ImageUnitPrice = &selected
 		}
-		if selected > maxUnit {
-			maxUnit = selected
-		}
-		snap.ImageUnitPrice = &selected
 	} else {
 		prices, priceErr := gatewayImageUnitPrices(s.billingService, model, key.Group)
 		if priceErr != nil {

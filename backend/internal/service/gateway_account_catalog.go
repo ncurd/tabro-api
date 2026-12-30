@@ -102,11 +102,11 @@ func gatewayEligibleGroupAccounts(group *Group, accounts []Account) []Account {
 // shared alias is priced from the same provider pool used by Responses calls.
 func gatewayModelPlatform(ctx context.Context, group *Group, accounts []Account, model string, channels *ChannelService) (string, error) {
 	request := GatewayGroupRequest{Path: "/v1/responses", Model: model}
-	if IsHappyWanModel(model) {
+	if isDashScopeVideoModel(model) {
 		request.Path = "/v1/videos/generations"
 	} else {
 		for i := range accounts {
-			if accounts[i].Platform == PlatformDashScope && IsHappyWanModel(accounts[i].GetMappedModel(model)) {
+			if accounts[i].Platform == PlatformDashScope && isDashScopeVideoModel(accounts[i].GetMappedModel(model)) {
 				request.Path = "/v1/videos/generations"
 				break
 			}
@@ -160,4 +160,17 @@ func gatewayModelPlatform(ctx context.Context, group *Group, accounts []Account,
 		}
 	}
 	return "", nil
+}
+
+// Keep channel restrictions identical for model discovery and user prices.
+func gatewayCatalogueAllowsModel(ctx context.Context, channels *ChannelService, groupID int64, account *Account, model string) bool {
+	if channels == nil {
+		return true
+	}
+	mapping := channels.ResolveChannelMapping(ctx, groupID, model)
+	billingModel := billingModelForRestriction(mapping.BillingModelSource, model, mapping.MappedModel)
+	if mapping.BillingModelSource == BillingModelSourceUpstream {
+		billingModel = resolveAccountUpstreamModel(account, model)
+	}
+	return billingModel == "" || !channels.IsModelRestricted(ctx, groupID, billingModel)
 }

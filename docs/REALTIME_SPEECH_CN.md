@@ -10,6 +10,8 @@ OAuth access token，阿里云凭据只保存在网关的 `dashscope` 账号中�
 | --- | --- | --- |
 | 持续转写 | `paraformer-realtime-*`、`fun-asr*realtime*`、`qwen-audio-3.0-asr-flash-streaming*` | `GET /v1/audio/transcriptions/stream?model=<公开模型名>`，WebSocket |
 | 回答朗读 | `qwen3-tts-flash-realtime` 及其日期快照 | `POST /v1/audio/speech`，返回 WAV 或 PCM 二进制 |
+| 完整录音转写 | `qwen3-asr-flash`、`qwen-audio-3.0-asr-flash`、`fun-asr-flash-2026-06-15` | `POST /v1/audio/transcriptions`，返回 JSON |
+| 系统音色合成 | `qwen3-tts-flash`、`qwen-audio-3.1-tts-plus`、`qwen-audio-3.0-tts-plus`、`qwen-audio-3.0-tts-flash`、`cosyvoice-v3-plus`、`cosyvoice-v3-flash`、`cosyvoice-v2` | `POST /v1/audio/speech`，返回下载链接 |
 
 接口也支持无 `/v1` 的路径。如果 Agent 模型提供商 Base URL 已包含 `/v1`，只追加
 `/audio/transcriptions/stream` 或 `/audio/speech`，不要再添加一层 `/v1`。
@@ -21,13 +23,37 @@ OAuth access token，阿里云凭据只保存在网关的 `dashscope` 账号中�
 升级旧版网关后再使用无 `/v1` 的语音路径，或先使用带 `/v1` 的 Base URL。
 
 `/v1/models` 的 `speech_tasks` 字段说明本版网关实际实现的能力。实时输入为
-`transcription.streaming`，朗读为 `speech.synthesis`；未实现的模型显式返回 `[]`。
+`transcription.streaming`，二进制朗读为 `speech.synthesis`，完整录音转写为 `transcription`，
+返回下载链接的系统音色合成为 `speech.synthesis.url`。未实现的模型显式返回 `[]`。
 公开别名按已授权账号及渠道的上游映射判断能力。仅模型名中含 `audio`、`realtime`
 不能证明可调用。
 
-本版不接入只接受 8 kHz 音频的 `*-8k*` 型号；尚不转接使用另一套 session/update 协议的 `qwen3-asr-flash-realtime`，也不支持
-按 token 计费的 Qwen-Audio 3.1 ASR 或其他语音合成家族。它们不会被公布为可用语音任务。
+`paraformer-realtime-8k-v2`、`fun-asr-flash-8k-realtime` 和 `fun-asr-flash-8k-realtime-2026-01-28`
+单独标记为 `transcription.streaming.8k`，需要以 8000 Hz 发送单声道 PCM16。
+本版尚不转接使用另一套 session/update 协议的 `qwen3-asr-flash-realtime`，也不支持
+按 token 计费的 Qwen-Audio 3.1 ASR 和 `qwen-audio-3.1-tts-flash`。它们不会被公布为可用语音任务。
 原有完整录音 JSON 转写、`voice_*` 克隆音色 URL 响应和 Azure Speech 路径保留。
+
+## 北京地域的同步 HTTP 接口
+
+完整录音转写单次最长 5 分钟。对于 [Qwen-Audio ASR](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-http-api)
+和 [Fun-ASR Flash](https://help.aliyun.com/zh/model-studio/fun-asr-flash-recorded-speech-recognition-http-api)，
+网关按 `mime_type` 或文件扩展名确定音频格式。没有扩展名的签名 URL 需补充 `mime_type`。
+这两个模型不支持 `enable_itn`。结算读取上游 `usage.duration`，单位为秒。
+
+系统音色合成请指定模型支持的 `voice` 和 `response_format: "url"`。上游返回的
+`usage.characters` 用于结算，模型管理中选「音频」和「字符」。此接口不能按输出秒数结算。
+音色见 [Qwen-Audio](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list)
+和 [CosyVoice](https://help.aliyun.com/zh/model-studio/cosyvoice-voice-list)。
+
+```json
+{
+  "model": "qwen-audio-3.1-tts-plus",
+  "voice": "longanlingxin_v3.1",
+  "input": "欢迎收听今天的节目。",
+  "response_format": "url"
+}
+```
 
 ## 配置阿里云账号
 
@@ -35,10 +61,9 @@ OAuth access token，阿里云凭据只保存在网关的 `dashscope` 账号中�
 官方 DashScope 原生 HTTP Base URL 为 `https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1`；
 OpenAI 兼容 HTTP Base URL 使用同主机的 `/compatible-mode/v1`。这两种都是合法配置，
 不是 WebSocket 地址。新版实时适配器接受根地址以及
-`/api/v1` 或 `/compatible-mode/v1` 前缀（含末尾斜杠）：仅在建立语音 WebSocket 时去掉
-这两个明确的 HTTP 前缀，再使用同一个主机的 `/api-ws/v1/inference` 或
-`/api-ws/v1/realtime?model=...`。其他 HTTP 模型仍使用原配置，不会被修改。
-任意其他路径、编码路径、userinfo、query 或 fragment 会被拒绝，不接受完整 WebSocket 地址。
+`/api/v1` 或 `/compatible-mode/v1` 前缀（含末尾斜杠）。语音适配器按接口替换这两个前缀，
+同步语音使用同一主机的 `/api/v1/services/...`，实时语音使用 `/api-ws/v1/inference` 或
+`/api-ws/v1/realtime?model=...`。WebSocket 拒绝其他路径、编码路径、userinfo、query 或 fragment。
 
 旧版实时适配器只接受根地址，错误地拒绝了官方合法的 HTTP 前缀。若模型为
 `paraformer-realtime-v2`，账号配置以 `/api/v1` 结尾，而 Agent 提示
@@ -127,8 +152,8 @@ Agent 同时识别网关的受控 `error_code`，会明确显示地址、缺价�
 
 管理员在 tabro-api 的「模型管理」（`/admin/models`）中找到实际用于计费的模型，
 选择「按时长」，给 `paraformer-realtime-v2` 填写「音频输入／秒」，给实时 TTS 模型填写
-「音频输出／秒」；也可保留原有「音频／秒」「音频／字符」或按请求价格。这里填写 USD 售价，需按自身
-计费规则换算；不要直接把按分钟、万字符或人民币展示的供应商价格原样填入。
+「音频输出／秒」；也可保留原有「音频／秒」「音频／字符」或按请求价格。选定美元或积分后，
+请按对应币种和单位填写。按 1 元兑 11 积分时，1 元/万字符对应 0.0011 积分/字符。
 未填写的价格不会被当作免费，明确填写 0 才表示免费。
 
 渠道价格优先于管理员基础价格；如果当前分组的渠道已有价格覆盖，应核对该覆盖。
@@ -167,7 +192,7 @@ Azure MP3/Opus、异步合成和仅返回 URL 的克隆语音当前不能提供�
 }
 ```
 
-收到 `header.event=task-started` 后，持续发送 16 kHz、单声道、16-bit little-endian
+收到 `header.event=task-started` 后，持续发送与模型匹配的 16 kHz 或 8 kHz、单声道、16-bit little-endian
 PCM 二进制帧。每帧最多 256 KiB；每条连接只执行一个任务，音频总量最多 600 秒，
 连接处理也有时限。前置代理需要支持 WebSocket upgrade，并允许持续二进制帧和心跳。
 

@@ -77,6 +77,8 @@ type AccountStatsPricingRule struct {
 
 // ChannelModelPricing 渠道模型定价条目
 type ChannelModelPricing struct {
+	// Only populated for an administrator price, in gateway base units.
+	manualPrice *AdminModelPrice
 	ID          int64
 	ChannelID   int64
 	Platform    string      // 所属平台（anthropic/openai/gemini/...）

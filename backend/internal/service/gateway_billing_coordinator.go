@@ -401,6 +401,9 @@ func (s *GatewayBillingCoordinator) prepareWithQuote(ctx context.Context, route 
 			if policy.Enabled {
 				priceCtx = context.WithValue(ctx, oidcBillingMultiplierContextKey{}, policy.RateMultiplier)
 			}
+			if isBillingTextPath(path) {
+				priceCtx = withAliyunPricingOptions(priceCtx, aliyunPricingForRequest(body))
+			}
 			var priceErr error
 			maximum, pricingSnapshot, priceErr = s.creditPricer.MaximumCredit(priceCtx, apiKey, path, quoteReq)
 			if priceErr != nil {

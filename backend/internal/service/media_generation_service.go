@@ -280,9 +280,9 @@ func (s *MediaGenerationService) CreateVideoJob(ctx context.Context, meta MediaR
 	if mappingErr != nil {
 		return nil, mappingErr
 	}
-	happyWan := IsHappyWanModel(meta.upstreamModel)
-	if happyWan && account.Platform != PlatformDashScope {
-		return nil, &InvalidMediaRequestError{Message: "HappyWan requires a DashScope account"}
+	dashScopeVideo := isDashScopeVideoModel(meta.upstreamModel)
+	if dashScopeVideo && account.Platform != PlatformDashScope {
+		return nil, &InvalidMediaRequestError{Message: "this video model requires a DashScope account"}
 	}
 	if bc.IsCentral(ctx) && req.Duration == -1 {
 		// Mapping must never increase the automatic duration beyond the quote.
@@ -293,11 +293,11 @@ func (s *MediaGenerationService) CreateVideoJob(ctx context.Context, meta MediaR
 	}
 	var dashScopeBody []byte
 	if account.Platform == PlatformDashScope {
-		if happyWan {
+		if dashScopeVideo {
 			meta.upstreamModel = strings.ToLower(strings.TrimSpace(meta.upstreamModel))
 			req.Resolution = normalizeDashScopeResolution(req.Resolution)
 		}
-		if req.Resolution == "" && (happyWan || meta.upstreamModel == "wan3.0-video" || meta.upstreamModel == "wan3.0-video-prime") {
+		if req.Resolution == "" && dashScopeVideo {
 			// Freeze the provider default unless central billing set its tier above.
 			req.Resolution = "1080P"
 		}

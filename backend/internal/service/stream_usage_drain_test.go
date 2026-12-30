@@ -85,7 +85,7 @@ func TestChatCompletionsConversion_ClientDisconnectDrainsOpenAITerminalUsage(t *
 	}
 
 	result, err := (&OpenAIGatewayService{}).handleChatStreamingResponse(
-		resp, c, "gpt-6-astra", "gpt-6-astra", "gpt-6-astra", true, time.Now(),
+		resp, c, "gpt-6-astra", "gpt-6-astra", "gpt-6-astra", true, false, time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -126,7 +126,7 @@ func TestChatCompletionsConversion_ClientContextCanceledBeforeWriteUsesDrainOnly
 	}
 
 	result, err := (&OpenAIGatewayService{}).handleChatStreamingResponse(
-		resp, c, "gpt-6-astra", "gpt-6-astra", "gpt-6-astra", true, time.Now(),
+		resp, c, "gpt-6-astra", "gpt-6-astra", "gpt-6-astra", true, false, time.Now(),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, result)

@@ -25,7 +25,6 @@ import (
 
 const RealtimeSpeechMaxSeconds = 600
 const realtimeSpeechFrameLimit = 256 * 1024
-const realtimeSpeechAudioLimit = RealtimeSpeechMaxSeconds * 16000 * 2
 
 type SpeechSocket interface {
 	Read(context.Context) (ws.MessageType, []byte, error)
@@ -102,8 +101,8 @@ func validateNativeASRStart(start []byte, model string) (string, error) {
 	if len(start) > 64*1024 || !gjson.ValidBytes(start) || !nativeASRJSONKeysUnique(gjson.ParseBytes(start), 0) {
 		return "", &InvalidMediaRequestError{Message: "run-task must contain valid JSON with unique field names"}
 	}
-	if gjson.GetBytes(start, "header.action").String() != "run-task" || gjson.GetBytes(start, "header.streaming").String() != "duplex" || gjson.GetBytes(start, "payload.model").String() != model || gjson.GetBytes(start, "payload.task_group").String() != "audio" || gjson.GetBytes(start, "payload.task").String() != "asr" || gjson.GetBytes(start, "payload.function").String() != "recognition" || gjson.GetBytes(start, "payload.parameters.format").String() != "pcm" || gjson.GetBytes(start, "payload.parameters.sample_rate").Int() != 16000 {
-		return "", &InvalidMediaRequestError{Message: "expected run-task for the selected model with mono PCM16 audio at 16000 Hz"}
+	if gjson.GetBytes(start, "header.action").String() != "run-task" || gjson.GetBytes(start, "header.streaming").String() != "duplex" || gjson.GetBytes(start, "payload.model").String() != model || gjson.GetBytes(start, "payload.task_group").String() != "audio" || gjson.GetBytes(start, "payload.task").String() != "asr" || gjson.GetBytes(start, "payload.function").String() != "recognition" || gjson.GetBytes(start, "payload.parameters.format").String() != "pcm" {
+		return "", &InvalidMediaRequestError{Message: "expected run-task for the selected model with mono PCM16 audio"}
 	}
 	task := gjson.GetBytes(start, "header.task_id").String()
 	if _, err := uuid.Parse(task); err != nil {
@@ -132,6 +131,16 @@ func (s *MediaGenerationService) StreamAudioTranscription(ctx context.Context, m
 		return newRealtimeSpeechError("speech_model_unsupported", "prepare", http.StatusBadRequest,
 			&InvalidMediaRequestError{Message: "this model is not supported by the native realtime ASR relay; select Paraformer realtime, Fun-ASR realtime, or Qwen-Audio 3.0 ASR streaming"})
 	}
+	// Validate the actual supplier model, including aliases, before reserving
+	// credits. One mono PCM16 sample is two bytes at either sample rate.
+	sampleRate := int64(16000)
+	if isDashScope8KASR(strings.ToLower(strings.TrimSpace(upstreamModel))) {
+		sampleRate = 8000
+	}
+	if rate := gjson.GetBytes(start, "payload.parameters.sample_rate"); rate.Type != gjson.Number || rate.Float() != float64(sampleRate) {
+		return &InvalidMediaRequestError{Message: fmt.Sprintf("selected transcription model requires mono PCM16 at %d Hz", sampleRate)}
+	}
+	audioLimit := RealtimeSpeechMaxSeconds * sampleRate * 2
 	quoteBody, _ := json.Marshal(map[string]any{"model": model, "max_duration_seconds": RealtimeSpeechMaxSeconds})
 	meta.RequestJSON = quoteBody
 	if session := GatewayBillingSessionFromContext(ctx); session != nil {
@@ -212,7 +221,7 @@ func (s *MediaGenerationService) StreamAudioTranscription(ctx context.Context, m
 			}
 			if kind == ws.MessageBinary {
 				sent += int64(len(data))
-				if !ready.Load() || len(data) > realtimeSpeechFrameLimit || len(data)%2 != 0 || sent > realtimeSpeechAudioLimit {
+				if !ready.Load() || len(data) > realtimeSpeechFrameLimit || len(data)%2 != 0 || sent > audioLimit {
 					clientErrors <- errors.New("invalid or excessive realtime audio")
 					cancel()
 					return

@@ -65,6 +65,62 @@ beforeEach(() => {
 afterEach(() => { wrappers.forEach(wrapper => wrapper.unmount()); wrappers = []; vi.useRealTimers() })
 
 describe('administrator model management', () => {
+  it('renders credit tiers and preserves advanced rates when editing a single tier', async () => {
+    const tier = { above_input_tokens: 32000, input_price_per_million: 22, output_price_per_million: 44,
+      cache_write_price_per_million: 27.5, cache_read_price_per_million: 2.2, explicit_cache_read_price_per_million: 1.1,
+      thinking_output_price_per_million: 88 }
+    const pricing = { billing_mode: 'token', price_unit: 'million_tokens', currency: 'credits', input_price_per_million: 11,
+      output_price_per_million: 33, thinking_output_price_per_million: 66, off_peak_multiplier: 0.5, token_tiers: [tier] } as const
+    serverModels[0].pricing = { ...pricing, token_tiers: [tier] }
+    serverModels[0].source = 'manual'
+    const wrapper = render()
+    await flushPromises()
+    expect(row(wrapper).text()).toContain('输入 / 百万 Token: 11 积分')
+    expect(row(wrapper).text()).toContain('闲时价格 × 0.5')
+    expect(row(wrapper).get('details').text()).toContain('显式缓存读取 / 百万 Token: 1.1 积分')
+    await row(wrapper).get('button[aria-label="调整 gpt-test 的价格"]').trigger('click')
+    expect((wrapper.get('[data-field="currency"]').element as HTMLSelectElement).value).toBe('credits')
+    await wrapper.get('[data-field="tier_1_thinking_output_price_per_million"]').setValue('77')
+    expect(row(wrapper).text()).toContain('88 积分')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith({ model: 'gpt-test', enabled: true, pricing: {
+      ...pricing, token_tiers: [{ ...tier, thinking_output_price_per_million: 77 }]
+    } })
+    expect(row(wrapper).text()).toContain('77 积分')
+  })
+
+  it('edits per-image credit tiers without adding a default or video tiers', async () => {
+    serverModels[0].pricing = { billing_mode: 'image', price_unit: 'image', currency: 'credits',
+      resolution_prices: [{ resolution: '1K', unit_price: 1.1 }, { resolution: '2K', unit_price: 2.2 }] }
+    const wrapper = render()
+    await flushPromises()
+    expect(row(wrapper).text()).toContain('1K: 1.1 积分 / 张')
+    await row(wrapper).get('button[aria-label="调整 gpt-test 的价格"]').trigger('click')
+    expect(wrapper.find('[data-field="unit_price"]').exists()).toBe(false)
+    expect(wrapper.find('[data-field="resolution_price_720P"]').exists()).toBe(false)
+    await wrapper.get('[data-field="resolution_price_2K"]').setValue('3.3')
+    await wrapper.get('[data-field="billing_mode"]').setValue('video')
+    await wrapper.get('[data-field="unit_price"]').setValue('5')
+    await wrapper.get('[data-field="billing_mode"]').setValue('image')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith({ model: 'gpt-test', enabled: true, pricing: { billing_mode: 'image', price_unit: 'image',
+      currency: 'credits', resolution_prices: [{ resolution: '1K', unit_price: 1.1 }, { resolution: '2K', unit_price: 3.3 }] } })
+  })
+
+  it('saves the selected currency without converting the input amount', async () => {
+    const wrapper = render()
+    await flushPromises()
+    await row(wrapper, 'paraformer-realtime-v2').get('button[aria-label="调整 paraformer-realtime-v2 的价格"]').trigger('click')
+    await wrapper.get('[data-field="currency"]').setValue('credits')
+    expect(wrapper.get('form').text()).toContain('切换币种会保留当前数字')
+    await wrapper.get('[data-field="unit_price"]').setValue('0.00264')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(row(wrapper, 'paraformer-realtime-v2').text()).toContain('0.00264 积分 / 秒')
+  })
+
   it('does not load or expose administrative controls to non-admin users', async () => {
     auth.isAdmin = false
     const wrapper = render()

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,24 +28,16 @@ func (s *MediaGenerationService) TranscribeAudio(ctx context.Context, meta Media
 	if err != nil {
 		return nil, err
 	}
-	if model != "qwen3-asr-flash" && model != "qwen3-asr-flash-2026-02-10" && model != "qwen3-asr-flash-2025-09-08" {
-		return nil, &InvalidMediaRequestError{Message: "transcriptions require a supported synchronous Qwen3-ASR-Flash model"}
+	if !isSynchronousDashScopeASR(model) {
+		return nil, &InvalidMediaRequestError{Message: "transcriptions require a supported synchronous DashScope ASR model"}
 	}
 	audio, err := normalizeAudioInput(req.AudioURL, req.AudioBase64, req.MIMEType, false)
 	if err != nil {
 		return nil, err
 	}
-	messages := make([]map[string]any, 0, 2)
-	if req.Prompt != "" {
-		messages = append(messages, map[string]any{"role": "system", "content": []map[string]string{{"text": req.Prompt}}})
-	}
-	messages = append(messages, map[string]any{"role": "user", "content": []map[string]string{{"audio": audio}}})
-	options := map[string]any{}
-	if req.Language != "" {
-		options["language"] = req.Language
-	}
-	if req.EnableITN != nil {
-		options["enable_itn"] = *req.EnableITN
+	payload, err := dashScopeTranscriptionPayload(model, audio, req)
+	if err != nil {
+		return nil, err
 	}
 	snapshot, err := s.prepareQwenAudioBilling(ctx, meta, account, req.Model, model, MediaJobKindAudioTranscription)
 	if err != nil {
@@ -53,12 +47,23 @@ func (s *MediaGenerationService) TranscribeAudio(ctx context.Context, meta Media
 	if err != nil {
 		return nil, err
 	}
-	body, err := s.callQwenAudio(ctx, account, qwenMultimodalPath, map[string]any{
-		"model": model, "input": map[string]any{"messages": messages}, "parameters": map[string]any{"asr_options": options},
-	})
+	body, err := s.callQwenAudio(ctx, account, qwenMultimodalPath, payload)
 	if err != nil {
 		s.failQwenAudioJob(ctx, job)
 		return nil, err
+	}
+	if usesDashScopeInputAudio(model) {
+		text := gjson.GetBytes(body, "output.text")
+		duration := gjson.GetBytes(body, "usage.duration")
+		requestID := gjson.GetBytes(body, "request_id").String()
+		if text.Type != gjson.String || duration.Type != gjson.Number || duration.Float() <= 0 || duration.Float() > 300 {
+			return nil, errors.Join(invalidQwenAudioResponse([]byte("missing or invalid transcription or usage")), s.retainUncertainSpeechUsage(ctx, job, speechUsageEvidence(requestID, "seconds", duration.Float(), false)))
+		}
+		// Retain the measured seconds for both billing paths, not the transcript.
+		if err := s.persistAndSettleQwenAudio(ctx, job, speechUsageEvidence(requestID, "seconds", duration.Float(), true)); err != nil {
+			return nil, err
+		}
+		return &AudioTranscriptionResult{Text: text.String(), Model: req.Model, RequestID: requestID, Usage: qwenAudioUsage(body)}, nil
 	}
 	content := gjson.GetBytes(body, "output.choices.0.message.content")
 	if !content.IsArray() {
@@ -281,12 +286,16 @@ func (s *MediaGenerationService) SynthesizeClonedVoice(ctx context.Context, meta
 		s.failQwenAudioJob(ctx, usageJob)
 		return nil, err
 	}
+	return s.finishURLSpeech(ctx, usageJob, body, body)
+}
+
+func (s *MediaGenerationService) finishURLSpeech(ctx context.Context, usageJob *MediaGenerationJob, body, evidence []byte) (*ClonedSpeechResult, error) {
 	resultURL := gjson.GetBytes(body, "output.audio.url").String()
 	if resultURL == "" {
 		s.failQwenAudioJob(ctx, usageJob)
 		return nil, invalidQwenAudioResponse(body)
 	}
-	result := &ClonedSpeechResult{URL: resultURL, Model: req.Model, Voice: req.Voice, RequestID: gjson.GetBytes(body, "request_id").String(), Usage: qwenAudioUsage(body)}
+	result := &ClonedSpeechResult{URL: resultURL, Model: usageJob.Model, Voice: usageJob.AudioVoice, RequestID: gjson.GetBytes(body, "request_id").String(), Usage: qwenAudioUsage(body)}
 	usageJob.ResultURL = resultURL
 	if expiry := gjson.GetBytes(body, "output.audio.expires_at"); expiry.Type == gjson.Number && expiry.Int() > 0 {
 		unix := expiry.Int()
@@ -294,7 +303,7 @@ func (s *MediaGenerationService) SynthesizeClonedVoice(ctx context.Context, meta
 		expiresAt := time.Unix(unix, 0).UTC()
 		usageJob.ExpiresAt = &expiresAt
 	}
-	if err := s.persistAndSettleQwenAudio(ctx, usageJob, body); err != nil {
+	if err := s.persistAndSettleQwenAudio(ctx, usageJob, evidence); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -362,7 +371,12 @@ func (s *MediaGenerationService) callQwenAudio(ctx context.Context, account *Acc
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, dashScopeBaseURL(account)+path, bytes.NewReader(body))
+	base := dashScopeBaseURL(account)
+	if parsed, err := url.Parse(base); err == nil && isDashScopeSpeechBasePath(parsed.EscapedPath()) {
+		parsed.Path, parsed.RawPath = "", ""
+		base = parsed.String()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

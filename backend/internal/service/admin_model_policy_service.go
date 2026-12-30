@@ -24,17 +24,23 @@ var ErrAdminModelPolicyInvalid = infraerrors.BadRequest("MODEL_POLICY_INVALID", 
 // AdminModelPrice uses display units at the HTTP boundary. Runtime conversion
 // produces the same per-token and per-unit values as channel pricing.
 type AdminModelPrice struct {
-	BillingMode               BillingMode                 `json:"billing_mode"`
-	PriceUnit                 string                      `json:"price_unit"`
-	InputPricePerMillion      *float64                    `json:"input_price_per_million,omitempty"`
-	OutputPricePerMillion     *float64                    `json:"output_price_per_million,omitempty"`
-	CacheWritePricePerMillion *float64                    `json:"cache_write_price_per_million,omitempty"`
-	CacheReadPricePerMillion  *float64                    `json:"cache_read_price_per_million,omitempty"`
-	UnitPrice                 *float64                    `json:"unit_price,omitempty"`
-	InputAudioPricePerSecond  *float64                    `json:"input_audio_price_per_second,omitempty"`
-	OutputAudioPricePerSecond *float64                    `json:"output_audio_price_per_second,omitempty"`
-	OutputVideoPricePerSecond *float64                    `json:"output_video_price_per_second,omitempty"`
-	ResolutionPrices          []AdminModelResolutionPrice `json:"resolution_prices,omitempty"`
+	Currency                         string                      `json:"currency,omitempty"` // Empty for legacy USD. Credits have already been converted.
+	TokenTiers                       []AdminModelTokenTier       `json:"token_tiers,omitempty"`
+	CacheWrite1hPricePerMillion      *float64                    `json:"cache_write_1h_price_per_million,omitempty"`
+	ExplicitCacheReadPricePerMillion *float64                    `json:"explicit_cache_read_price_per_million,omitempty"`
+	ThinkingOutputPricePerMillion    *float64                    `json:"thinking_output_price_per_million,omitempty"`
+	OffPeakMultiplier                *float64                    `json:"off_peak_multiplier,omitempty"`
+	BillingMode                      BillingMode                 `json:"billing_mode"`
+	PriceUnit                        string                      `json:"price_unit"`
+	InputPricePerMillion             *float64                    `json:"input_price_per_million,omitempty"`
+	OutputPricePerMillion            *float64                    `json:"output_price_per_million,omitempty"`
+	CacheWritePricePerMillion        *float64                    `json:"cache_write_price_per_million,omitempty"`
+	CacheReadPricePerMillion         *float64                    `json:"cache_read_price_per_million,omitempty"`
+	UnitPrice                        *float64                    `json:"unit_price,omitempty"`
+	InputAudioPricePerSecond         *float64                    `json:"input_audio_price_per_second,omitempty"`
+	OutputAudioPricePerSecond        *float64                    `json:"output_audio_price_per_second,omitempty"`
+	OutputVideoPricePerSecond        *float64                    `json:"output_video_price_per_second,omitempty"`
+	ResolutionPrices                 []AdminModelResolutionPrice `json:"resolution_prices,omitempty"`
 }
 
 type AdminModelResolutionPrice struct {
@@ -175,14 +181,20 @@ func validateAdminModelPrice(model string, p *AdminModelPrice) error {
 			return fmt.Errorf("%w: prices must be finite and nonnegative", ErrAdminModelPolicyInvalid)
 		}
 	}
-	if len(p.ResolutionPrices) > 0 && p.BillingMode != BillingModeVideo {
-		return fmt.Errorf("%w: resolution prices require video billing mode", ErrAdminModelPolicyInvalid)
+	if err := validateManualPriceOptions(p); err != nil {
+		return err
+	}
+	if len(p.ResolutionPrices) > 0 && p.BillingMode != BillingModeVideo && !(p.BillingMode == BillingModeImage && p.PriceUnit == "image") {
+		return fmt.Errorf("%w: resolution prices require video or image billing mode", ErrAdminModelPolicyInvalid)
 	}
 	resolutions := make(map[string]bool, len(p.ResolutionPrices))
 	for _, tier := range p.ResolutionPrices {
 		resolution := normalizeMediaBillingTier(tier.Resolution)
 		if resolution == "" || len(resolution) > 64 || strings.IndexFunc(resolution, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
 			return fmt.Errorf("%w: resolution prices require a nonempty resolution label", ErrAdminModelPolicyInvalid)
+		}
+		if p.BillingMode == BillingModeImage && resolution != "1K" && resolution != "2K" && resolution != "4K" {
+			return fmt.Errorf("%w: unsupported image resolution", ErrAdminModelPolicyInvalid)
 		}
 		if resolutions[resolution] {
 			return fmt.Errorf("%w: duplicate resolution price %s", ErrAdminModelPolicyInvalid, resolution)
@@ -192,14 +204,17 @@ func validateAdminModelPrice(model string, p *AdminModelPrice) error {
 			return fmt.Errorf("%w: resolution prices must be explicit finite nonnegative numbers", ErrAdminModelPolicyInvalid)
 		}
 	}
+	if p.BillingMode == BillingModeImage && len(resolutions) > 0 && p.UnitPrice == nil && (!resolutions["1K"] || !resolutions["2K"]) {
+		return fmt.Errorf("%w: automatic image size requires both 1K and 2K prices or a default", ErrAdminModelPolicyInvalid)
+	}
 	hasDurationPrices := p.InputAudioPricePerSecond != nil || p.OutputAudioPricePerSecond != nil || p.OutputVideoPricePerSecond != nil
 	if p.BillingMode == BillingModeDuration {
 		if p.PriceUnit != "second" || !hasDurationPrices || p.UnitPrice != nil || p.InputPricePerMillion != nil || p.OutputPricePerMillion != nil || p.CacheWritePricePerMillion != nil || p.CacheReadPricePerMillion != nil {
 			return fmt.Errorf("%w: duration pricing requires at least one per-second direction price and no token or unit prices", ErrAdminModelPolicyInvalid)
 		}
 		modelID := strings.ToLower(strings.TrimSpace(model))
-		knownASR := IsNativeRealtimeASRModel(modelID) || modelID == "qwen3-asr-flash" || modelID == "qwen3-asr-flash-2026-02-10" || modelID == "qwen3-asr-flash-2025-09-08"
-		knownTTS := IsQwenRealtimeTTSModel(modelID) || modelID == "azure-tts" || modelID == QwenVoiceCloneModel
+		knownASR := IsNativeRealtimeASRModel(modelID) || isSynchronousDashScopeASR(modelID)
+		knownTTS := IsQwenRealtimeTTSModel(modelID) || IsDashScopeURLSpeechModel(modelID) || modelID == "azure-tts" || modelID == QwenVoiceCloneModel
 		if knownASR && p.InputAudioPricePerSecond == nil {
 			return fmt.Errorf("%w: ASR duration pricing requires an input audio price", ErrAdminModelPolicyInvalid)
 		}
@@ -247,24 +262,7 @@ func (s *AdminModelPolicyService) GetPricing(ctx context.Context, model string) 
 	if policy == nil || policy.Pricing == nil {
 		return nil, nil
 	}
-	p := policy.Pricing
-	result := &ChannelModelPricing{Models: []string{model}, BillingMode: p.BillingMode, PriceUnit: p.PriceUnit, PerRequestPrice: p.UnitPrice,
-		InputAudioPricePerSecond: p.InputAudioPricePerSecond, OutputAudioPricePerSecond: p.OutputAudioPricePerSecond, OutputVideoPricePerSecond: p.OutputVideoPricePerSecond}
-	for _, tier := range p.ResolutionPrices {
-		result.Intervals = append(result.Intervals, PricingInterval{TierLabel: normalizeMediaBillingTier(tier.Resolution), PerRequestPrice: tier.UnitPrice})
-	}
-	convert := func(value *float64) *float64 {
-		if value == nil {
-			return nil
-		}
-		v := *value / pricePerMillionMultiplier
-		return &v
-	}
-	result.InputPrice = convert(p.InputPricePerMillion)
-	result.OutputPrice = convert(p.OutputPricePerMillion)
-	result.CacheWritePrice = convert(p.CacheWritePricePerMillion)
-	result.CacheReadPrice = convert(p.CacheReadPricePerMillion)
-	return result, nil
+	return policy.Pricing.runtimePricing(ctx, model)
 }
 
 func (s *AdminModelPolicyService) Update(ctx context.Context, input AdminModelPolicyUpdate) (*AdminModelPolicy, error) {

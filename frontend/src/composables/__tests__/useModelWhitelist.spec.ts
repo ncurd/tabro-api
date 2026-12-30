@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import aliyunTextModels from '@/data/aliyunTextModels.json'
+import aliyunBeijingTextModels from '@/data/aliyunBeijingTextModels.json'
 
 vi.mock('@/api/admin/accounts', () => ({
   getAntigravityDefaultModelMapping: vi.fn()
@@ -12,19 +13,54 @@ import {
 } from '../useModelWhitelist'
 
 describe('useModelWhitelist', () => {
+  it('offers DashScope HTTP speech models separately from unsupported token-based audio protocols', () => {
+    const models = getModelsByPlatform('dashscope', 'apikey')
+    expect(models).toEqual(expect.arrayContaining([
+      'qwen-audio-3.0-asr-flash', 'fun-asr-flash-2026-06-15', 'fun-asr-realtime-2026-02-28', 'fun-asr-mtl-realtime-2025-12-10',
+      'paraformer-realtime-8k-v2', 'fun-asr-flash-8k-realtime', 'fun-asr-flash-8k-realtime-2026-01-28',
+      'qwen3-tts-flash', 'qwen-audio-3.1-tts-plus', 'qwen-audio-3.0-tts-plus', 'qwen-audio-3.0-tts-flash',
+      'cosyvoice-v3-plus', 'cosyvoice-v3-flash', 'cosyvoice-v2'
+    ]))
+    expect(models).not.toContain('qwen-audio-3.1-tts-flash')
+    expect(models).not.toContain('qwen-audio-3.1-asr-flash')
+  })
+
   it.each([
     'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    'https://dashscope.aliyuncs.cn/compatible-mode/v1',
+    'https://workspace-123.cn-beijing.maas.aliyuncs.com/api/v1'
+  ])('offers the Beijing text catalog for API keys at %s', baseUrl => {
+    expect(getModelsByPlatform('openai', 'apikey', baseUrl)).toEqual(aliyunTextModels)
+    expect(getModelsByPlatform('openai', 'apikey', baseUrl)).not.toContain('gpt-6.2-astra')
+    expect(getPresetMappingsByPlatform('openai', 'apikey', baseUrl).map(preset => preset.to)).toEqual(aliyunTextModels)
+  })
+
+  it.each([
     'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
     'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
     'https://coding.dashscope.aliyuncs.com/v1',
     'https://coding-intl.dashscope.aliyuncs.com/v1',
-    'https://dashscope.aliyuncs.cn/compatible-mode/v1',
-    'https://workspace-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
-    'https://workspace-123.cn-beijing.maas.aliyuncs.cn/compatible-mode/v1'
-  ])('offers the shared Aliyun text catalog for API keys at %s', baseUrl => {
-    expect(getModelsByPlatform('openai', 'apikey', baseUrl)).toEqual(aliyunTextModels)
-    expect(getModelsByPlatform('openai', 'apikey', baseUrl)).not.toContain('gpt-6.2-astra')
-    expect(getPresetMappingsByPlatform('openai', 'apikey', baseUrl).map(preset => preset.to)).toEqual(aliyunTextModels)
+    'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+    'https://workspace-123.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1'
+  ])('omits Beijing-only releases for %s', baseUrl => {
+    const shared = aliyunTextModels.filter(model => !aliyunBeijingTextModels.includes(model))
+    expect(getModelsByPlatform('openai', 'apikey', baseUrl)).toEqual(shared)
+    expect(getPresetMappingsByPlatform('openai', 'apikey', baseUrl).map(preset => preset.to)).toEqual(shared)
+    expect(shared).not.toContain('MiniMax/MiniMax-M4')
+  })
+
+  it.each(['com', 'cn'])('suggests Qwen Image on Beijing workspace Images endpoints (.%s)', suffix => {
+    const baseUrl = `https://workspace-123.cn-beijing.maas.aliyuncs.${suffix}/compatible-mode/v1/`
+    const images = [
+      'qwen-image-3.0-pro', 'qwen-image-3.0', 'qwen-image-2.1-pro', 'qwen-image-2.1-turbo',
+      'wan2.7-image-pro', 'wan2.7-image', 'z-image-turbo',
+      'qwen-image-2.0-pro', 'qwen-image-2.0-pro-2026-06-22', 'qwen-image-2.0-pro-2026-04-22', 'qwen-image-2.0-pro-2026-03-03',
+      'qwen-image-2.0', 'qwen-image-2.0-2026-03-03'
+    ]
+    expect(getModelsByPlatform('openai', 'apikey', baseUrl)).toEqual([...aliyunTextModels, ...images])
+    expect(getPresetMappingsByPlatform('openai', 'apikey', baseUrl).map(entry => entry.to)).toEqual([...aliyunTextModels, ...images])
+    expect(getModelsByPlatform('openai', 'oauth', baseUrl)).not.toContain('qwen-image-3.0-pro')
+    expect(getModelsByPlatform('dashscope', 'apikey', baseUrl)).not.toContain('qwen-image-3.0-pro')
   })
 
   it('offers Qwen, GLM and DeepSeek for explicit Aliyun or Qwen catalogs', () => {
@@ -37,7 +73,13 @@ describe('useModelWhitelist', () => {
 
   it('offers HappyWan video models on DashScope separately from the Aliyun text catalog', () => {
     const baseUrl = 'https://workspace-123.cn-beijing.maas.aliyuncs.com'
-    const models = ['happywan', 'happywan-prime', 'happywan-prime-us']
+    const models = [
+      'happywan', 'happywan-prime', 'happywan-prime-us',
+      'happyhorse-1.1-t2v', 'happyhorse-1.1-i2v', 'happyhorse-1.1-r2v',
+      'happyhorse-1.0-t2v', 'happyhorse-1.0-i2v', 'happyhorse-1.0-r2v',
+      'wan2.7-t2v', 'wan2.7-t2v-2026-06-12', 'wan2.7-t2v-2026-04-25',
+      'wan2.7-i2v', 'wan2.7-i2v-2026-04-25', 'wan2.7-r2v', 'wan2.7-r2v-2026-06-12'
+    ]
     expect(getModelsByPlatform('dashscope', 'apikey')).toEqual(expect.arrayContaining(models))
     expect(getModelsByPlatform('dashscope', 'apikey', baseUrl)).toEqual(expect.arrayContaining(models))
     for (const model of models) {
@@ -113,7 +155,10 @@ describe('useModelWhitelist', () => {
       expect(getModelsByPlatform('mistral')).not.toContain(retired)
     }
     const qwenModels = getModelsByPlatform('qwen')
-    expect(qwenModels).toEqual(expect.arrayContaining(['qwen4-max', 'qwen3.8-max', 'qwen3-coder-flash', 'qwen3-coder-next']))
+    expect(qwenModels).toEqual(expect.arrayContaining(['qwen4-max', 'qwen4-35b-a3b', 'glm-5.4', 'ZHIPU/GLM-5.4', 'kimi/kimi-k3.1-pro', 'MiniMax/MiniMax-M4']))
+    for (const retired of ['qwen4-max-preview', 'qwen4.0-max-preview', 'qwen3-coder-next', 'qwen3.6-max-preview']) {
+      expect(qwenModels).not.toContain(retired)
+    }
     for (const retired of ['qwen-max-longcontext', 'qwen2-72b-instruct', 'qwen2.5-72b-instruct', 'qwen2.5-coder-32b-instruct', 'qwq-32b', 'qwq-32b-preview']) {
       expect(qwenModels).not.toContain(retired)
     }

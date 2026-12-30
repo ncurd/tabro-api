@@ -65,6 +65,13 @@
               <td class="px-4 py-4 text-gray-700 dark:text-gray-300">
                 <template v-if="effectiveModelPrice(model)">
                   <div v-for="line in priceLines(effectiveModelPrice(model))" :key="line">{{ line }}</div>
+                  <details v-if="effectiveModelPrice(model)?.token_tiers?.length" class="mt-1">
+                    <summary class="cursor-pointer text-primary-600 dark:text-primary-400">{{ text('tokenTiers') }}</summary>
+                    <div v-for="tier in effectiveModelPrice(model)?.token_tiers" :key="tier.above_input_tokens" class="mt-2">
+                      <div class="font-medium">{{ tierLabel(tier.above_input_tokens) }}</div>
+                      <div v-for="line in tokenLines(tier, effectiveModelPrice(model)?.currency)" :key="line">{{ line }}</div>
+                    </div>
+                  </details>
                 </template>
                 <span v-else class="text-amber-700 dark:text-amber-400">{{ text('unpriced') }}</span>
               </td>
@@ -86,26 +93,45 @@
       </div>
     </section>
 
-    <BaseDialog :show="!!editing && authStore.isAdmin" :title="text('editPrice')" width="normal" :close-on-escape="!pendingModel" @close="closeEditor">
+    <BaseDialog :show="!!editing && authStore.isAdmin" :title="text('editPrice')" :width="form.token_tiers.length ? 'wide' : 'normal'" :close-on-escape="!pendingModel" @close="closeEditor">
       <form v-if="editing" id="model-price-form" class="space-y-4" @submit.prevent="savePrice">
         <p class="break-all font-medium">{{ editing.model }}</p>
-        <p class="text-sm text-gray-500">{{ text(form.billing_mode === 'duration' ? 'durationPriceHint' : form.billing_mode === 'video' ? 'videoPriceHint' : 'manualPriceHint') }}</p>
+        <p class="text-sm text-gray-500">{{ text(form.billing_mode === 'duration' ? 'durationPriceHint' : form.billing_mode === 'video' ? 'videoPriceHint' : 'manualPriceHint', { currency: currencyLabel(form.currency) }) }}</p>
         <p v-if="editing.channel_override" class="text-sm text-amber-700 dark:text-amber-400">{{ text('channelOverrideHint') }}</p>
         <p v-if="formError" class="text-sm text-red-700 dark:text-red-300" role="alert">{{ formError }}</p>
-        <label class="block"><span class="input-label">{{ text('billingMode') }}</span>
-          <select v-model="form.billing_mode" class="input" :disabled="!!pendingModel" data-field="billing_mode" @change="modeChanged">
-            <option v-for="mode in billingModes" :key="mode" :value="mode">{{ text(`modes.${mode}`) }}</option>
-          </select>
-        </label>
-        <label class="block"><span class="input-label">{{ text('priceUnit') }}</span>
-          <select v-model="form.price_unit" class="input" :disabled="!!pendingModel" data-field="price_unit">
-            <option v-for="unit in unitsForMode(form.billing_mode)" :key="unit" :value="unit">{{ text(`units.${unit}`) }}</option>
-          </select>
-        </label>
-        <template v-if="form.billing_mode === 'token'">
-          <label v-for="field in tokenFields" :key="field" class="block"><span class="input-label">{{ text(field) }}</span>
-            <input v-model="form[field]" class="input" type="number" min="0" step="any" :data-field="field" :disabled="!!pendingModel" :required="field === 'input_price_per_million' || field === 'output_price_per_million'" />
+        <div class="grid gap-3 sm:grid-cols-3">
+          <label class="block"><span class="input-label">{{ text('billingMode') }}</span>
+            <select v-model="form.billing_mode" class="input" :disabled="!!pendingModel" data-field="billing_mode" @change="modeChanged">
+              <option v-for="mode in billingModes" :key="mode" :value="mode">{{ text(`modes.${mode}`) }}</option>
+            </select>
           </label>
+          <label class="block"><span class="input-label">{{ text('priceUnit') }}</span>
+            <select v-model="form.price_unit" class="input" :disabled="!!pendingModel" data-field="price_unit">
+              <option v-for="unit in unitsForMode(form.billing_mode)" :key="unit" :value="unit">{{ text(`units.${unit}`) }}</option>
+            </select>
+          </label>
+          <label class="block"><span class="input-label">{{ text('currency') }}</span>
+            <select v-model="form.currency" class="input" :disabled="!!pendingModel" data-field="currency">
+              <option value="usd">USD</option>
+              <option value="credits">{{ text('credits') }}</option>
+            </select>
+          </label>
+        </div>
+        <p v-if="form.currency !== (effectiveModelPrice(editing)?.currency ?? 'usd')" class="text-sm text-amber-700 dark:text-amber-400">{{ text('currencyChanged') }}</p>
+        <template v-if="form.billing_mode === 'token'">
+          <p v-if="form.off_peak_multiplier != null" class="text-sm text-gray-500">{{ offPeakLabel(form.off_peak_multiplier) }}</p>
+          <p v-if="form.token_tiers.length" class="text-sm text-gray-500">{{ text('tierHint') }}</p>
+          <fieldset v-for="(rates, index) in [form, ...form.token_tiers]" :key="index" class="grid gap-3 sm:grid-cols-2">
+            <legend v-if="form.token_tiers.length" class="mb-2 font-medium">
+              {{ index === 0 ? text('firstTier', { tokens: amount(form.token_tiers[0].above_input_tokens) }) : tierLabel(form.token_tiers[index - 1].above_input_tokens) }}
+            </legend>
+            <label v-for="field in tokenPriceFields.filter(key => rates[key] != null)" :key="field" class="block"><span class="input-label">{{ text(field) }}</span>
+              <input v-model="rates[field]" class="input" type="number" min="0" step="any" :data-field="index ? `tier_${index}_${field}` : field" :disabled="!!pendingModel" :required="field === 'input_price_per_million' || field === 'output_price_per_million'" />
+            </label>
+            <label v-if="!index && form.cache_write_1h_price_per_million != null" class="block"><span class="input-label">{{ text('cache_write_1h_price_per_million') }}</span>
+              <input v-model="form.cache_write_1h_price_per_million" class="input" type="number" min="0" step="any" data-field="cache_write_1h_price_per_million" :disabled="!!pendingModel" />
+            </label>
+          </fieldset>
         </template>
         <template v-else-if="form.billing_mode === 'duration'">
           <label v-for="field in durationPriceFields" :key="field" class="block"><span class="input-label">{{ text(field) }}</span>
@@ -113,14 +139,20 @@
           </label>
         </template>
         <template v-else-if="form.billing_mode === 'video'">
-          <label class="block"><span class="input-label">{{ text('videoDefaultPrice') }}</span>
+          <label class="block"><span class="input-label">{{ text('videoDefaultPrice', { currency: currencyLabel(form.currency) }) }}</span>
             <input v-model="form.unit_price" class="input" type="number" min="0" step="any" data-field="unit_price" :disabled="!!pendingModel" />
           </label>
-          <label v-for="tier in form.resolution_prices" :key="tier.resolution" class="block"><span class="input-label">{{ text('videoResolutionPrice', { resolution: tier.resolution }) }}</span>
+          <label v-for="tier in form.resolution_prices" :key="tier.resolution" class="block"><span class="input-label">{{ text('videoResolutionPrice', { resolution: tier.resolution, currency: currencyLabel(form.currency) }) }}</span>
             <input v-model="tier.unit_price" class="input" type="number" min="0" step="any" :data-field="`resolution_price_${tier.resolution}`" :disabled="!!pendingModel" />
           </label>
         </template>
-        <label v-else class="block"><span class="input-label">{{ text('unitPrice') }}</span>
+        <template v-else-if="form.billing_mode === 'image' && form.image_resolution_prices.length">
+          <label v-for="tier in form.image_resolution_prices" :key="tier.resolution" class="block">
+            <span class="input-label">{{ text('imageResolutionPrice', { resolution: tier.resolution, currency: currencyLabel(form.currency) }) }}</span>
+            <input v-model="tier.unit_price" class="input" type="number" min="0" step="any" required :data-field="`resolution_price_${tier.resolution}`" :disabled="!!pendingModel" />
+          </label>
+        </template>
+        <label v-else class="block"><span class="input-label">{{ text('unitPrice', { currency: currencyLabel(form.currency) }) }}</span>
           <input v-model="form.unit_price" class="input" type="number" min="0" step="any" required data-field="unit_price" :disabled="!!pendingModel" />
         </label>
         <p class="text-xs text-gray-500">{{ text('zeroHint') }}</p>
@@ -156,8 +188,8 @@ import Pagination from '@/components/common/Pagination.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAuthStore } from '@/stores/auth'
-import { adminModelsAPI, type AdminModelPolicy, type AdminModelPrice, type ModelBillingMode } from '@/api/admin/models'
-import { buildModelPrice, createModelPriceForm, durationPriceFields, effectiveModelPrice, unitsForMode } from '@/utils/adminModelPricing'
+import { adminModelsAPI, type AdminModelPolicy, type AdminModelPrice, type AdminTokenRates, type ModelBillingMode } from '@/api/admin/models'
+import { buildModelPrice, createModelPriceForm, durationPriceFields, effectiveModelPrice, tokenPriceFields, unitsForMode } from '@/utils/adminModelPricing'
 
 const { t } = useI18n()
 const text = (key: string, params: Record<string, string> = {}) => t(`modelManagement.${key}`, params)
@@ -179,7 +211,6 @@ const formError = ref('')
 const resetError = ref('')
 const form = reactive(createModelPriceForm({ model: '', platforms: [], has_provider: false, enabled: true, pricing: null, default_pricing: null, source: 'unpriced', channel_override: false }))
 const billingModes: ModelBillingMode[] = ['token', 'duration', 'audio', 'video', 'image', 'per_request']
-const tokenFields = ['input_price_per_million', 'output_price_per_million', 'cache_write_price_per_million', 'cache_read_price_per_million'] as const
 let requestSequence = 0
 let controller: AbortController | null = null
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -236,7 +267,13 @@ async function toggleModel(model: AdminModelPolicy) {
 function openEditor(model: AdminModelPolicy) { editing.value = model; formError.value = ''; Object.assign(form, createModelPriceForm(model)) }
 function closeEditor() { if (!pendingModel.value) editing.value = null }
 function closeReset() { if (!pendingModel.value) { resetting.value = null; resetError.value = '' } }
-function modeChanged() { form.price_unit = unitsForMode(form.billing_mode)[0] }
+function modeChanged() {
+  form.price_unit = unitsForMode(form.billing_mode)[0]
+  // A video default must not become a hidden price for tiered images.
+  if (form.billing_mode === 'image' && form.image_resolution_prices.length && editing.value) {
+    form.unit_price = effectiveModelPrice(editing.value)?.unit_price ?? ''
+  }
+}
 async function savePrice() {
   if (!editing.value || pendingModel.value || !authStore.isAdmin) return
   const result = buildModelPrice(form)
@@ -263,18 +300,34 @@ async function resetPrice() {
   finally { pendingModel.value = '' }
 }
 
+const amount = (value: number) => value.toLocaleString(undefined, { maximumSignificantDigits: 12 })
+const currencyLabel = (currency?: 'usd' | 'credits') => currency === 'credits' ? text('credits') : 'USD'
+const tierLabel = (tokens: number) => text('aboveTokens', { tokens: amount(tokens) })
+const offPeakLabel = (value: number) => text('offPeak', { multiplier: amount(value) })
+
+function tokenLines(rates: AdminTokenRates, currency?: 'credits'): string[] {
+  return tokenPriceFields.filter(field => rates[field] != null)
+    .map(field => `${text(field)}: ${amount(rates[field]!)} ${currencyLabel(currency)}`)
+}
+
 function priceLines(price: AdminModelPrice | null): string[] {
   if (!price) return []
-  const amount = (value: number) => value.toLocaleString(undefined, { maximumSignificantDigits: 12 })
-  if (price.billing_mode === 'duration') return durationPriceFields.map(field => `${text(field)}: ${price[field] == null ? text('unpriced') : `${amount(price[field]!)} USD`}`)
-  if (price.billing_mode === 'video') {
-    const lines = price.unit_price == null ? [] : [`${text('videoDefault')}: ${amount(price.unit_price)} USD / ${text('units.second')}`]
-    for (const tier of price.resolution_prices ?? []) lines.push(`${tier.resolution}: ${amount(tier.unit_price)} USD / ${text('units.second')}`)
+  const formatted = (value: number) => `${amount(value)} ${currencyLabel(price.currency)}`
+  const withUnit = (value: number) => `${formatted(value)} / ${text(`units.${price.price_unit}`)}`
+  if (price.billing_mode === 'duration') {
+    return durationPriceFields.map(field => `${text(field)}: ${price[field] == null ? text('unpriced') : formatted(price[field]!)}`)
+  }
+  if (price.billing_mode === 'video' || (price.billing_mode === 'image' && price.resolution_prices?.length)) {
+    const lines = price.unit_price == null ? [] : [`${text('videoDefault')}: ${withUnit(price.unit_price)}`]
+    for (const tier of price.resolution_prices ?? []) lines.push(`${tier.resolution}: ${withUnit(tier.unit_price)}`)
     return lines.length ? lines : [text('unpriced')]
   }
-  if (price.billing_mode !== 'token') return price.unit_price == null ? [text('unpriced')]
-    : [`${amount(price.unit_price)} USD / ${text(`units.${price.price_unit}`)}`]
-  return tokenFields.filter(field => price[field] != null).map(field => `${text(field)}: ${amount(price[field]!)} USD`)
+  if (price.billing_mode !== 'token') return price.unit_price == null ? [text('unpriced')] : [withUnit(price.unit_price)]
+  const lines = tokenLines(price, price.currency)
+  if (price.token_tiers?.length) lines.unshift(text('firstTier', { tokens: amount(price.token_tiers[0].above_input_tokens) }))
+  if (price.cache_write_1h_price_per_million != null) lines.push(`${text('cache_write_1h_price_per_million')}: ${formatted(price.cache_write_1h_price_per_million)}`)
+  if (price.off_peak_multiplier != null) lines.push(offPeakLabel(price.off_peak_multiplier))
+  return lines
 }
 
 watch(() => authStore.isAdmin, admin => {

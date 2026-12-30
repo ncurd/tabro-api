@@ -60,8 +60,9 @@ func TestWan3ResolutionDefaultPreservesCentralExplicitAndOtherModels(t *testing.
 		{name: "central wan", model: "wan3.0-video", platform: PlatformDashScope, central: true, expected: "720P"},
 		{name: "central mapped wan", model: "customer-video", mapped: "wan3.0-video-prime", platform: PlatformDashScope, central: true, expected: "720P"},
 		{name: "explicit wan", model: "wan3.0-video", platform: PlatformDashScope, resolution: "480P", expected: "480P"},
-		{name: "happyhorse", model: "happyhorse-1.0-r2v", platform: PlatformDashScope},
-		{name: "mapped away from wan", model: "wan3.0-video", mapped: "happyhorse-1.0-r2v", platform: PlatformDashScope},
+		{name: "happyhorse", model: "happyhorse-1.0-r2v", platform: PlatformDashScope, expected: "1080P"},
+		{name: "mapped to happyhorse", model: "wan3.0-video", mapped: "happyhorse-1.0-r2v", platform: PlatformDashScope, expected: "1080P"},
+		{name: "mapped away from wan", model: "wan3.0-video", mapped: "custom-video", platform: PlatformDashScope},
 		{name: "ark", model: "doubao-seedance-2-5-260628", platform: PlatformVolcengineArk},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -79,7 +80,11 @@ func TestWan3ResolutionDefaultPreservesCentralExplicitAndOtherModels(t *testing.
 				account.Credentials["model_mapping"] = map[string]any{tc.model: tc.mapped}
 			}
 			svc := NewMediaGenerationService(nil, newMediaGenerationJobRepoStub(), nil, upstream, &config.Config{RunMode: config.RunModeSimple}, nil)
-			job, err := svc.CreateVideoJob(ctx, MediaRequestMeta{}, account, VideoGenerationRequest{Model: tc.model, Prompt: "draw", Resolution: tc.resolution})
+			req := VideoGenerationRequest{Model: tc.model, Prompt: "draw", Resolution: tc.resolution}
+			if tc.model == "happyhorse-1.0-r2v" || tc.mapped == "happyhorse-1.0-r2v" {
+				req.Media = []VideoGenerationMedia{{Type: "reference_image", URL: "https://example.com/ref.jpg"}}
+			}
+			job, err := svc.CreateVideoJob(ctx, MediaRequestMeta{}, account, req)
 			require.NoError(t, err)
 			path := "parameters.resolution"
 			if tc.platform == PlatformVolcengineArk {

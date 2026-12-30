@@ -12,6 +12,19 @@ export interface AvailableModelPricingModel {
     min_tokens?: number
     max_tokens?: number | null
   }>
+  off_peak_multiplier?: number
+  cache_write_1h_price_per_million?: number
+  explicit_cache_read_price_per_million?: number
+  thinking_output_price_per_million?: number
+  token_tiers?: Array<{
+    above_input_tokens: number
+    input_price_per_million: number
+    output_price_per_million: number
+    cache_write_price_per_million?: number
+    cache_read_price_per_million?: number
+    explicit_cache_read_price_per_million?: number
+    thinking_output_price_per_million?: number
+  }>
   input_price_per_million?: number
   output_price_per_million?: number
   cache_write_price_per_million?: number

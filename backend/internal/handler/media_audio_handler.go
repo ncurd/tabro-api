@@ -13,6 +13,7 @@ import (
 )
 
 type mediaAudioServiceAPI interface {
+	SynthesizeDashScopeURLSpeech(context.Context, service.MediaRequestMeta, *service.Account, service.AzureSpeechRequest) (*service.ClonedSpeechResult, error)
 	TranscribeAudio(context.Context, service.MediaRequestMeta, *service.Account, service.AudioTranscriptionRequest) (*service.AudioTranscriptionResult, error)
 	CreateClonedVoice(context.Context, service.MediaRequestMeta, *service.Account, service.VoiceCloneRequest) (*service.VoiceResource, error)
 	GetClonedVoice(context.Context, service.MediaRequestMeta, string) (*service.VoiceResource, error)

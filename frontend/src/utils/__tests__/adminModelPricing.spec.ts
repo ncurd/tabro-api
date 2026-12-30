@@ -6,6 +6,53 @@ const model: AdminModelPolicy = { model: 'test', platforms: ['openai'], has_prov
   pricing: null, default_pricing: { billing_mode: 'token', price_unit: 'million_tokens', input_price_per_million: 2.5, output_price_per_million: 10 }, channel_override: false }
 
 describe('administrator model price form', () => {
+  it('round-trips credit pricing, all cache fields and the off-peak schedule', () => {
+    const pricing = {
+      billing_mode: 'token', price_unit: 'million_tokens', currency: 'credits',
+      input_price_per_million: 11, output_price_per_million: 22, thinking_output_price_per_million: 44,
+      cache_read_price_per_million: 0, cache_write_price_per_million: 13.75,
+      cache_write_1h_price_per_million: 22, explicit_cache_read_price_per_million: 1.1, off_peak_multiplier: 0.5
+    } as const
+    const form = createModelPriceForm({ ...model, pricing })
+    expect(buildModelPrice(form)).toEqual({ price: pricing })
+    form.billing_mode = 'audio'
+    form.price_unit = 'character'
+    form.unit_price = '0.00154'
+    expect(buildModelPrice(form)).toEqual({ price: { billing_mode: 'audio', price_unit: 'character', currency: 'credits', unit_price: 0.00154 } })
+  })
+
+  it('edits tier rates independently and validates required input and output amounts', () => {
+    const tier = { above_input_tokens: 32000, input_price_per_million: 4, output_price_per_million: 8,
+      cache_write_price_per_million: 5, cache_read_price_per_million: 0.4, explicit_cache_read_price_per_million: 0.2,
+      thinking_output_price_per_million: 12 }
+    const form = createModelPriceForm({ ...model, pricing: { ...model.default_pricing!, currency: 'credits', token_tiers: [tier] } })
+    form.token_tiers[0].input_price_per_million = ''
+    expect(buildModelPrice(form).error).toBe('requiredPrice')
+    form.token_tiers[0].input_price_per_million = '0'
+    expect(buildModelPrice(form).price?.token_tiers).toEqual([{ ...tier, input_price_per_million: 0 }])
+    expect(tier.input_price_per_million).toBe(4)
+    form.token_tiers[0].thinking_output_price_per_million = -1
+    expect(buildModelPrice(form).error).toBe('invalidPrice')
+    form.billing_mode = 'video'
+    form.price_unit = 'second'
+    form.resolution_prices[0].unit_price = '2'
+    expect(buildModelPrice(form).price).toEqual({ billing_mode: 'video', price_unit: 'second', currency: 'credits',
+      resolution_prices: [{ resolution: '480P', unit_price: 2 }] })
+  })
+
+  it('keeps credit image tiers separate from video options and retains flat image support', () => {
+    const tiers = [{ resolution: '1K', unit_price: 1 }, { resolution: '2K', unit_price: 2 }]
+    const form = createModelPriceForm({ ...model, pricing: { billing_mode: 'image', price_unit: 'image', currency: 'credits', resolution_prices: tiers } })
+    expect(buildModelPrice(form).price).toEqual({ billing_mode: 'image', price_unit: 'image', currency: 'credits', resolution_prices: tiers })
+    form.image_resolution_prices[1].unit_price = ''
+    expect(buildModelPrice(form).error).toBe('requiredPrice')
+    form.billing_mode = 'video'
+    form.price_unit = 'second'
+    expect(buildModelPrice(form).error).toBe('requiredVideoPrice')
+    const flat = createModelPriceForm({ ...model, pricing: { billing_mode: 'image', price_unit: 'image', unit_price: 0.5 } })
+    expect(buildModelPrice(flat).price).toEqual({ billing_mode: 'image', price_unit: 'image', unit_price: 0.5 })
+  })
+
   it('sends per-million token prices unchanged and preserves an explicit free price', () => {
     const form = createModelPriceForm(model)
     form.input_price_per_million = '0'

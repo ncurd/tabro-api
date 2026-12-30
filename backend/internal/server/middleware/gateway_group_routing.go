@@ -17,6 +17,12 @@ import (
 
 var errGatewayRoutingBody = errors.New("invalid model routing request")
 
+const gatewayModelPricingPath = "/v1/model-pricing"
+
+func isGatewayModelPricingRead(c *gin.Context) bool {
+	return c.Request.Method == http.MethodGet && (c.FullPath() == gatewayModelPricingPath || c.Request.URL.Path == gatewayModelPricingPath)
+}
+
 // resolveRequestGatewayGroup runs after credential/user/IP validation and
 // before any admission quote. It restores the body for billing and forwarding.
 func resolveRequestGatewayGroup(c *gin.Context, keys *service.APIKeyService, key *service.APIKey) (*service.APIKey, error) {
@@ -91,7 +97,7 @@ func resolveRequestGatewayGroup(c *gin.Context, keys *service.APIKeyService, key
 }
 
 func gatewayModelCatalogPath(path string) bool {
-	return strings.HasSuffix(path, "/models") || strings.Contains(path, "/v1beta/models/")
+	return path == gatewayModelPricingPath || strings.HasSuffix(path, "/models") || strings.Contains(path, "/v1beta/models/")
 }
 
 func gatewayGroupRoutingError(err error) (int, string, string) {

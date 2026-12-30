@@ -15,6 +15,8 @@ func NewGatewayBillingUsageRepository(db *sql.DB) service.GatewayBillingUsageRep
 	return &gatewayBillingUsageRepository{db: db}
 }
 
+const gatewayBillingUsageModel = `COALESCE(NULLIF(g.requested_model,''),g.model)`
+
 // Both the immutable billing operation and its atomic usage evidence must agree
 // with every verified identity component. Sharing a local key never shares usage.
 const gatewayBillingUsageFrom = ` FROM gateway_usage_ledger g
@@ -42,14 +44,15 @@ func (r *gatewayBillingUsageRepository) ListGatewayBillingUsage(ctx context.Cont
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	page := &service.GatewayBillingUsagePage{Unit: "credit", Timezone: q.Timezone, Page: q.Page, PageSize: q.PageSize,
-		Items: make([]service.GatewayBillingUsageItem, 0), Daily: make([]service.GatewayBillingUsageDay, 0)}
-	if err = tx.QueryRowContext(ctx, `SELECT count(*)`+gatewayBillingUsageFrom, args...).Scan(&page.Total); err != nil {
-		return nil, err
+	page := &service.GatewayBillingUsagePage{
+		Unit: "credit", Timezone: q.Timezone, Page: q.Page, PageSize: q.PageSize,
+		Items:   make([]service.GatewayBillingUsageItem, 0),
+		Daily:   make([]service.GatewayBillingUsageDay, 0),
+		ByModel: make([]service.GatewayBillingUsageModel, 0),
 	}
 	itemsArgs := append(append([]any{}, args...), q.PageSize, (q.Page-1)*q.PageSize)
 	rows, err := tx.QueryContext(ctx, `SELECT g.id::text,o.operation_id,g.request_id,
- COALESCE(NULLIF(g.requested_model,''),g.model),COALESCE(g.service_tier,''),
+ `+gatewayBillingUsageModel+`,COALESCE(g.service_tier,''),
  g.input_tokens,g.output_tokens,g.cache_creation_tokens,g.cache_read_tokens,g.image_count,
  COALESCE(g.media_type,''),g.actual_cost::text,g.web_search_requests,g.web_search_credits::text,
  COALESCE((o.gateway_pricing_snapshot->>'rate_multiplier')::numeric,g.rate_multiplier)::text,
@@ -77,23 +80,33 @@ func (r *gatewayBillingUsageRepository) ListGatewayBillingUsage(ctx context.Cont
 	if err != nil {
 		return nil, err
 	}
-	dailyArgs := append(append([]any{}, args...), q.Timezone)
-	rows, err = tx.QueryContext(ctx, `SELECT to_char(g.created_at AT TIME ZONE $8,'YYYY-MM-DD'),count(*),
- sum(g.actual_cost)::text,
- COALESCE(sum(g.actual_cost) FILTER (WHERE o.state='settled'),0)::text,
- COALESCE(sum(g.actual_cost) FILTER (WHERE o.state NOT IN ('settled','released')),0)::text,
- COALESCE(sum(g.actual_cost) FILTER (WHERE o.state='released'),0)::text`+
-		gatewayBillingUsageFrom+` GROUP BY 1 ORDER BY 1 DESC`, dailyArgs...)
+	// Aggregate both dimensions over the full authorized range in one scan.
+	// Each ledger row belongs to exactly one local day, which also gives Total.
+	rows, err = tx.QueryContext(ctx, `SELECT usage_day, display_model, count(*),
+ sum(actual_cost)::text,
+ COALESCE(sum(actual_cost) FILTER (WHERE state='settled'),0)::text,
+ COALESCE(sum(actual_cost) FILTER (WHERE state NOT IN ('settled','released')),0)::text,
+ COALESCE(sum(actual_cost) FILTER (WHERE state='released'),0)::text
+ FROM (SELECT to_char(g.created_at AT TIME ZONE $8,'YYYY-MM-DD') AS usage_day,
+ `+gatewayBillingUsageModel+` AS display_model, g.actual_cost, o.state`+gatewayBillingUsageFrom+`) AS ledger
+ GROUP BY GROUPING SETS ((usage_day), (display_model))
+ ORDER BY usage_day DESC NULLS LAST, display_model ASC`, append(args, q.Timezone)...)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var day service.GatewayBillingUsageDay
-		if err = rows.Scan(&day.Date, &day.RequestCount, &day.Credits, &day.SettledCredits, &day.PendingCredits, &day.WaivedCredits); err != nil {
+		var day, model sql.NullString
+		var totals service.GatewayBillingUsageTotals
+		if err = rows.Scan(&day, &model, &totals.RequestCount, &totals.Credits, &totals.SettledCredits, &totals.PendingCredits, &totals.WaivedCredits); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
-		page.Daily = append(page.Daily, day)
+		if day.Valid {
+			page.Total += totals.RequestCount
+			page.Daily = append(page.Daily, service.GatewayBillingUsageDay{Date: day.String, GatewayBillingUsageTotals: totals})
+		} else {
+			page.ByModel = append(page.ByModel, service.GatewayBillingUsageModel{Model: model.String, GatewayBillingUsageTotals: totals})
+		}
 	}
 	err = rows.Err()
 	_ = rows.Close()

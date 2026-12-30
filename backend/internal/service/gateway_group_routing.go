@@ -128,8 +128,22 @@ func (s *APIKeyService) ResolveGatewayGroup(ctx context.Context, key *APIKey, re
 		}
 		return &copy, groups, nil
 	}
-	channels := s.gatewayRoutingChannels()
-	transportResolver := NewOpenAIWSProtocolResolver(s.cfg)
+	group, err := selectGatewayGroup(ctx, filtered, request, s.gatewayRoutingChannels(), NewOpenAIWSProtocolResolver(s.cfg))
+	if err != nil {
+		return nil, nil, err
+	}
+	if group == nil {
+		return nil, groups, ErrGatewayRouteUnavailable
+	}
+	copy := *key
+	copy.Group, copy.GroupID = group, &group.ID
+	return &copy, groups, nil
+}
+
+// selectGatewayGroup is shared by invocation and the signed-in price list.
+// Candidates have already passed authorization and are in routing order.
+// A nil group is a route miss, distinct from a channel read failure.
+func selectGatewayGroup(ctx context.Context, filtered []GatewayRoutingCandidate, request GatewayGroupRequest, channels *ChannelService, transportResolver OpenAIWSProtocolResolver) (*Group, error) {
 	// Named aliases belong to explicitly configured mappings. Broad provider
 	// accounts are considered only after every permitted alias route.
 	for _, requireExplicit := range []bool{true, false} {
@@ -160,7 +174,7 @@ func (s *APIKeyService) ResolveGatewayGroup(ctx context.Context, key *APIKey, re
 				}
 				if channels != nil {
 					if _, channelErr := channels.GetChannelForGroup(groupCtx, group.ID); channelErr != nil {
-						return nil, nil, ErrGatewayRouteUnavailable
+						return nil, ErrGatewayRouteUnavailable
 					}
 					mapping := channels.ResolveChannelMapping(groupCtx, group.ID, model)
 					model, channelMapped = mapping.MappedModel, mapping.Mapped
@@ -185,13 +199,11 @@ func (s *APIKeyService) ResolveGatewayGroup(ctx context.Context, key *APIKey, re
 				// or permissions. Legacy single-platform keys retain their behavior.
 				groupCopy.FallbackGroupID = nil
 				groupCopy.FallbackGroupIDOnInvalidRequest = nil
-				copy := *key
-				copy.Group, copy.GroupID = &groupCopy, &groupCopy.ID
-				return &copy, groups, nil
+				return &groupCopy, nil
 			}
 		}
 	}
-	return nil, groups, ErrGatewayRouteUnavailable
+	return nil, nil
 }
 
 func (s *APIKeyService) gatewayRoutingChannels() *ChannelService {
@@ -285,7 +297,7 @@ func gatewayPreferredPlatforms(request GatewayGroupRequest) []string {
 		return []string{PlatformDashScope}
 	}
 	if strings.Contains(path, "/audio/speech") {
-		if !strings.HasSuffix(path, "/jobs") && (strings.HasPrefix(request.Voice, "voice_") || strings.HasPrefix(request.Model, "qwen3-tts-vc") || IsQwenRealtimeTTSModel(request.Model)) {
+		if !strings.HasSuffix(path, "/jobs") && (strings.HasPrefix(request.Voice, "voice_") || strings.HasPrefix(request.Model, "qwen3-tts-vc") || IsQwenRealtimeTTSModel(request.Model) || IsDashScopeURLSpeechModel(request.Model)) {
 			return []string{PlatformDashScope}
 		}
 		return []string{PlatformAzureSpeech, PlatformDashScope}

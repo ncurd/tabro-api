@@ -38,6 +38,10 @@ func NewGatewayAuthMiddleware(apiKeyService *service.APIKeyService, subscription
 func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscriptionService *service.SubscriptionService, resourceServer *service.GatewayResourceServer, cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// ── 1. 提取 API Key ──────────────────────────────────────────
+		priceRead := isGatewayModelPricingRead(c)
+		if priceRead {
+			c.Header("Cache-Control", "private, no-store")
+		}
 
 		queryKey := strings.TrimSpace(c.Query("key"))
 		queryApiKey := strings.TrimSpace(c.Query("api_key"))
@@ -53,6 +57,14 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 			return
 		}
 		apiKeyString := credential.value
+		// A price query represents a signed-in user. Never exchange an opaque
+		// access key for a subject proof or look up a local key on this route.
+		if priceRead && (!credential.fromAuthorization || len(c.Request.Header.Values("Authorization")) != 1 ||
+			strings.HasPrefix(apiKeyString, "tbrk_") || !looksLikeGatewayJWT(apiKeyString)) {
+			c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
+			AbortWithError(c, 401, "INVALID_TOKEN", "A user model access token is required")
+			return
+		}
 
 		// 如果所有header都没有API key
 		if apiKeyString == "" {
@@ -93,6 +105,19 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		}
 
 		// ── 3. 基础鉴权（始终执行） ─────────────────────────────────
+		if priceRead {
+			if oidcPrincipal == nil || strings.TrimSpace(oidcPrincipal.Subject) == "" ||
+				oidcPrincipal.AccessKeyID != "" || oidcPrincipal.AccessKeyVersion != 0 || oidcPrincipal.SubjectProof != "" ||
+				apiKey == nil || apiKey.User == nil || apiKey.UserID <= 0 || apiKey.UserID != apiKey.User.ID {
+				c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
+				AbortWithError(c, 401, "INVALID_TOKEN", "A user model access token is required")
+				return
+			}
+			if strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
+				AbortWithError(c, 400, "INVALID_REQUEST", "Model pricing does not support WebSocket upgrades")
+				return
+			}
+		}
 
 		// disabled / 未知状态 → 无条件拦截（expired 和 quota_exhausted 留给计费阶段）
 		if !gatewayKeyStatusPermitsInitialAuth(apiKey, oidcPrincipal) {

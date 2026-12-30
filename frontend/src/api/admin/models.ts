@@ -3,13 +3,28 @@ import { apiClient } from '../client'
 export type ModelBillingMode = 'token' | 'duration' | 'per_request' | 'image' | 'audio' | 'video'
 export type ModelPriceUnit = 'million_tokens' | 'second' | 'character' | 'image' | 'request'
 
-export interface AdminModelPrice {
-  billing_mode: ModelBillingMode
-  price_unit: ModelPriceUnit
+export interface AdminTokenRates {
   input_price_per_million?: number
   output_price_per_million?: number
   cache_write_price_per_million?: number
   cache_read_price_per_million?: number
+  explicit_cache_read_price_per_million?: number
+  thinking_output_price_per_million?: number
+}
+
+export interface AdminTokenTier extends AdminTokenRates {
+  above_input_tokens: number
+  input_price_per_million: number
+  output_price_per_million: number
+}
+
+export interface AdminModelPrice extends AdminTokenRates {
+  billing_mode: ModelBillingMode
+  price_unit: ModelPriceUnit
+  currency?: 'credits'
+  token_tiers?: AdminTokenTier[]
+  cache_write_1h_price_per_million?: number
+  off_peak_multiplier?: number
   input_audio_price_per_second?: number
   output_audio_price_per_second?: number
   output_video_price_per_second?: number

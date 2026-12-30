@@ -75,13 +75,15 @@ func attachGatewayRequestIdentity(c *gin.Context, apiKey *service.APIKey, princi
 		ctx = context.WithValue(ctx, ctxkey.OIDCExpiresAt, principal.ExpiresAt)
 	}
 
-	idempotencyKey, err := service.NormalizeIdempotencyKey(c.GetHeader("Idempotency-Key"))
-	if err != nil {
-		return err
-	}
-	if idempotencyKey != "" {
-		sum := sha256.Sum256([]byte("gateway\x00" + strconv.FormatInt(apiKey.ID, 10) + "\x00" + idempotencyKey))
-		ctx = context.WithValue(ctx, ctxkey.GatewayBillingRequestID, hex.EncodeToString(sum[:]))
+	if !isGatewayModelPricingRead(c) {
+		idempotencyKey, err := service.NormalizeIdempotencyKey(c.GetHeader("Idempotency-Key"))
+		if err != nil {
+			return err
+		}
+		if idempotencyKey != "" {
+			sum := sha256.Sum256([]byte("gateway\x00" + strconv.FormatInt(apiKey.ID, 10) + "\x00" + idempotencyKey))
+			ctx = context.WithValue(ctx, ctxkey.GatewayBillingRequestID, hex.EncodeToString(sum[:]))
+		}
 	}
 	if runID := safeGatewayCorrelationValue(c.GetHeader("X-Tabro-Run-Id")); runID != "" {
 		ctx = context.WithValue(ctx, ctxkey.TabroRunID, runID)

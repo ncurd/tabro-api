@@ -34,7 +34,10 @@ func textBillingQuoteRequest(path, operationID string, body []byte, prices ...*P
 	if err != nil {
 		return q, err
 	}
-	// Non-text inputs and other server-hosted tools need their own bounded meters.
+	// Non-realtime Qwen3.8 Omni bills all input modalities as prompt tokens
+	// at the same rate. Only its native Chat adapter preserves input_audio.
+	entry, _ := aliyun.LookupTextModel(model)
+	allowAudio := entry.ID == aliyun.QwenOmniFlash && strings.HasSuffix(path, "/chat/completions") && len(payload["messages"]) != 0
 	var raw any
 	_ = json.Unmarshal(body, &raw)
 	var textOnly func(any) bool
@@ -46,7 +49,11 @@ func textBillingQuoteRequest(path, operationID string, body []byte, prices ...*P
 					return false
 				}
 				switch typ {
-				case "input_audio", "audio", "file", "input_file", "video", "video_read", "computer_use_preview", "image_generation", "code_interpreter":
+				case "input_audio":
+					if !allowAudio {
+						return false
+					}
+				case "audio", "file", "input_file", "video", "video_read", "computer_use_preview", "image_generation", "code_interpreter":
 					return false
 				}
 			}
@@ -129,7 +136,12 @@ type TextModelCapabilities struct {
 func (s *PricingService) GetTextModelCapabilities(model string) (TextModelCapabilities, bool) {
 	model = strings.ToLower(strings.TrimSpace(model))
 	if entry, known := aliyun.LookupTextModel(model); known {
-		return TextModelCapabilities{MaxInputTokens: entry.MaxInputTokens, MaxOutputTokens: entry.MaxOutputTokens, ContextWindow: entry.ContextWindow}, entry.MaxInputTokens > 0 && entry.MaxOutputTokens > 0
+		input := entry.MaxInputTokens
+		if entry.ReserveContextForInput {
+			// Rounded input limits are unsuitable for a strict usage ceiling.
+			input = entry.ContextWindow
+		}
+		return TextModelCapabilities{MaxInputTokens: input, MaxOutputTokens: entry.MaxOutputTokens, ContextWindow: entry.ContextWindow}, input > 0 && entry.MaxOutputTokens > 0
 	}
 	// Reasoning aliases are accepted only when the compatibility adapter has an
 	// explicit mapping to this exact model. Unknown suffixes remain unbounded.
@@ -228,6 +240,23 @@ func (s *GatewayBillingCoordinator) BoundRequest(path string, body []byte) ([]by
 	return bounded, err
 }
 
+func aliyunOutputLimit(entry aliyun.TextModel, thinkingRaw json.RawMessage) int64 {
+	var thinking *bool
+	if json.Unmarshal(thinkingRaw, &thinking) == nil && thinking != nil {
+		if !*thinking && entry.NonThinkingMaxOutputTokens > 0 {
+			return entry.NonThinkingMaxOutputTokens
+		}
+		if *thinking && entry.ThinkingMaxOutputTokens > 0 {
+			return entry.ThinkingMaxOutputTokens
+		}
+	}
+	return entry.MaxOutputTokens
+}
+
+// The Model Studio Chat API documents up to ten tokens of discrepancy
+// for max_completion_tokens. This margin must never enlarge an upstream request.
+const aliyunChatLimitMargin int64 = 10
+
 func boundTextRequest(path string, body []byte, pricing *PricingService) ([]byte, int64, error) {
 	path = billingCanonicalTextPath(path)
 	var payload map[string]json.RawMessage
@@ -262,18 +291,29 @@ func boundTextRequest(path string, body []byte, pricing *PricingService) ([]byte
 		}
 	}
 	capability, known := pricing.GetTextModelCapabilities(model)
+	entry, isAliyun := aliyun.LookupTextModel(model)
+	chat := strings.HasSuffix(path, "/chat/completions")
+	if !known && chat && entry.ChatOutputLimit && capability.MaxInputTokens > 0 && capability.ContextWindow > 0 {
+		// MiniMax publishes no independent output maximum for these models.
+		// The native chat API enforces a caller-supplied completion limit
+		// including reasoning. M4 also has a documented recommended default.
+		limit := entry.ChatDefaultOutputTokens
+		if raw := payload["max_completion_tokens"]; raw != nil && strings.TrimSpace(string(raw)) != "null" {
+			if json.Unmarshal(raw, &limit) != nil || limit <= 0 || limit > capability.ContextWindow {
+				return nil, 0, NewBillingRequestError(BillingRequestInvalid, "invalid max_completion_tokens for model context")
+			}
+		}
+		if limit == 0 {
+			return nil, 0, NewBillingRequestError(BillingRequestInvalid, "max_completion_tokens is required for this model")
+		}
+		capability.MaxOutputTokens = limit
+		known = true
+	}
 	if !known {
 		return nil, 0, NewBillingRequestError(BillingModelCapabilitiesUnavailable, "central billing requires a catalogued model output limit")
 	}
-	if entry, ok := aliyun.LookupTextModel(model); ok {
-		var thinking bool
-		if raw, exists := payload["enable_thinking"]; exists && strings.TrimSpace(string(raw)) != "null" && json.Unmarshal(raw, &thinking) == nil {
-			if !thinking && entry.NonThinkingMaxOutputTokens > 0 {
-				capability.MaxOutputTokens = entry.NonThinkingMaxOutputTokens
-			} else if thinking && entry.ThinkingMaxOutputTokens > 0 {
-				capability.MaxOutputTokens = entry.ThinkingMaxOutputTokens
-			}
-		}
+	if isAliyun && !entry.ChatOutputLimit {
+		capability.MaxOutputTokens = aliyunOutputLimit(entry, payload["enable_thinking"])
 	}
 	maxOutput := int64(0)
 	for _, name := range []string{"max_output_tokens", "max_completion_tokens", "max_tokens"} {
@@ -299,7 +339,7 @@ func boundTextRequest(path string, body []byte, pricing *PricingService) ([]byte
 	field := "max_output_tokens"
 	if path == "/v1/messages" {
 		field = "max_tokens"
-	} else if strings.HasSuffix(path, "/chat/completions") {
+	} else if chat {
 		field = "max_completion_tokens"
 	}
 	payload[field] = json.RawMessage(strconv.FormatInt(maxOutput, 10))
@@ -314,8 +354,12 @@ func boundTextRequest(path string, body []byte, pricing *PricingService) ([]byte
 	// Account routing happens after reserve. Codex OAuth rejects all output
 	// limit parameters, so any request that may reach Codex reserves the hard
 	// model cap even if its API-key branch can enforce the smaller user limit.
-	if capability.MayUseCodexOAuth || path == "/ws/responses" {
+	// On older native chat APIs max_tokens can bound only the visible
+	// answer. Leave room for reasoning in the reservation.
+	if capability.MayUseCodexOAuth || path == "/ws/responses" || (chat && isAliyun && entry.ChatLimitField() == "max_tokens") {
 		reservedOutput = capability.MaxOutputTokens
+	} else if chat && entry.ChatOutputLimit {
+		reservedOutput = maxOutput + aliyunChatLimitMargin
 	}
 	return bounded, reservedOutput, err
 }
@@ -324,6 +368,10 @@ func boundTextRequest(path string, body []byte, pricing *PricingService) ([]byte
 // catches account model mappings whose OAuth output cap exceeds the reservation
 // and API-key transforms that accidentally discarded the executable limit.
 func (s *OpenAIGatewayService) validateCentralOutputBound(ctx context.Context, account *Account, body []byte) error {
+	return s.validateCentralOpenAIBound(ctx, account, body, "/v1/responses")
+}
+
+func (s *OpenAIGatewayService) validateCentralOpenAIBound(ctx context.Context, account *Account, body []byte, path string) error {
 	e := bc.ExecutionFromContext(ctx)
 	if e == nil || e.Mode != "central" {
 		return nil
@@ -346,30 +394,42 @@ func (s *OpenAIGatewayService) validateCentralOutputBound(ctx context.Context, a
 	}
 	var model string
 	_ = json.Unmarshal(payload["model"], &model)
-	if err := checkNativeSearchBody(e, "/v1/responses", model, payload); err != nil {
+	if err := checkNativeSearchBody(e, path, model, payload); err != nil {
 		return err
 	}
 	var pricing *PricingService
 	if s.billingService != nil {
 		pricing = s.billingService.pricingService
 	}
-	{
-
-		capability, known := pricing.GetTextModelCapabilities(model)
-		input, parseErr := strconv.ParseInt(string(bounds["input_tokens"]), 10, 64)
-		if !known || capability.MaxInputTokens <= 0 || parseErr != nil || capability.MaxInputTokens > input {
-			return errors.New("mapped model input exceeds reserved capability")
+	capability, known := pricing.GetTextModelCapabilities(model)
+	field := "max_output_tokens"
+	executable := reserved
+	if path == "/v1/chat/completions" {
+		entry, ok := aliyun.LookupTextModel(model)
+		if !ok || !account.IsOpenAIApiKey() || !aliyun.IsCompatibleBaseURL(account.GetOpenAIBaseURL()) {
+			return errors.New("unrecognized native chat upstream")
+		}
+		field = entry.ChatLimitField()
+		if entry.ChatOutputLimit && capability.ContextWindow > 0 {
+			known = true
+			executable = min(reserved-aliyunChatLimitMargin, capability.ContextWindow)
+		}
+		if field == "max_tokens" && aliyunOutputLimit(entry, payload["enable_thinking"]) > reserved {
+			return errors.New("mapped chat model output exceeds reserved capability")
 		}
 	}
+	input, parseErr := strconv.ParseInt(string(bounds["input_tokens"]), 10, 64)
+	if !known || capability.MaxInputTokens <= 0 || parseErr != nil || capability.MaxInputTokens > input {
+		return errors.New("mapped model input exceeds reserved capability")
+	}
 	if account.Type == AccountTypeOAuth {
-		capability, known := pricing.GetTextModelCapabilities(model)
-		if !known || capability.MaxOutputTokens > reserved {
+		if capability.MaxOutputTokens > reserved {
 			return errors.New("mapped OAuth model output exceeds reserved capability")
 		}
 		return nil
 	}
 	var limit int64
-	if json.Unmarshal(payload["max_output_tokens"], &limit) != nil || limit <= 0 || limit > reserved {
+	if json.Unmarshal(payload[field], &limit) != nil || limit <= 0 || limit > executable {
 		return errors.New("supplier output limit exceeds central reservation")
 	}
 	return nil

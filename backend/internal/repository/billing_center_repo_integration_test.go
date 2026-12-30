@@ -31,7 +31,11 @@ func billingCenterTestRepository(t *testing.T) (*BillingCenterRepository, *sql.D
 	u, err := url.Parse(raw)
 	require.NoError(t, err)
 	require.Equal(t, "billing_center_test", strings.TrimPrefix(u.Path, "/"), "use a dedicated test database")
-	require.Contains(t, []string{"127.0.0.1", "localhost", "::1"}, u.Hostname())
+	if u.Hostname() == "" {
+		require.True(t, strings.HasPrefix(u.Query().Get("host"), "/"), "expected a local PostgreSQL socket")
+	} else {
+		require.Contains(t, []string{"127.0.0.1", "localhost", "::1"}, u.Hostname())
+	}
 	admin, err := sql.Open("postgres", raw)
 	require.NoError(t, err)
 	schema := "billing_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")

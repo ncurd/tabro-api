@@ -41,9 +41,8 @@ type GatewayBillingUsageItem struct {
 	SettledAt           *time.Time `json:"settled_at,omitempty"` // When API recorded Auth's payment confirmation.
 }
 
-type GatewayBillingUsageDay struct {
-	Date         string `json:"date"`
-	RequestCount int64  `json:"request_count"`
+type GatewayBillingUsageTotals struct {
+	RequestCount int64 `json:"request_count"`
 	// Credits is measured consumption, partitioned into settled, pending and
 	// waived amounts below. A released operation cannot become a future debit.
 	Credits        bc.Decimal `json:"credits"`
@@ -52,14 +51,25 @@ type GatewayBillingUsageDay struct {
 	WaivedCredits  bc.Decimal `json:"waived_credits"`
 }
 
+type GatewayBillingUsageDay struct {
+	Date string `json:"date"`
+	GatewayBillingUsageTotals
+}
+
+type GatewayBillingUsageModel struct {
+	Model string `json:"model"`
+	GatewayBillingUsageTotals
+}
+
 type GatewayBillingUsagePage struct {
-	Unit     string                    `json:"unit"`
-	Timezone string                    `json:"timezone"`
-	Page     int                       `json:"page"`
-	PageSize int                       `json:"page_size"`
-	Total    int64                     `json:"total"`
-	Items    []GatewayBillingUsageItem `json:"items"`
-	Daily    []GatewayBillingUsageDay  `json:"daily"`
+	Unit     string                     `json:"unit"`
+	Timezone string                     `json:"timezone"`
+	Page     int                        `json:"page"`
+	PageSize int                        `json:"page_size"`
+	Total    int64                      `json:"total"`
+	Items    []GatewayBillingUsageItem  `json:"items"`
+	Daily    []GatewayBillingUsageDay   `json:"daily"`
+	ByModel  []GatewayBillingUsageModel `json:"by_model"`
 }
 
 // GatewayBillingUsageRepository reads the durable ledger committed with billing.

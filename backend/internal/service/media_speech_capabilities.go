@@ -10,13 +10,49 @@ import (
 )
 
 const SpeechTaskTranscriptionStreaming = "transcription.streaming"
+const SpeechTaskTranscriptionStreaming8K = "transcription.streaming.8k"
 const SpeechTaskSynthesis = "speech.synthesis"
+const SpeechTaskSynthesisURL = "speech.synthesis.url"
+const SpeechTaskTranscription = "transcription"
+
+// Both native HTTP protocols accept at most five minutes of audio. Filetrans
+// and token-priced models have different admission and settlement requirements.
+func isSynchronousDashScopeASR(model string) bool {
+	switch model {
+	case "qwen3-asr-flash", "qwen3-asr-flash-2026-02-10", "qwen3-asr-flash-2025-09-08":
+		return true
+	default:
+		return usesDashScopeInputAudio(model)
+	}
+}
+
+func usesDashScopeInputAudio(model string) bool {
+	return model == "qwen-audio-3.0-asr-flash" || model == "fun-asr-flash-2026-06-15"
+}
+
+// Only include models that support built-in voices and character billing.
+func IsDashScopeURLSpeechModel(model string) bool {
+	switch model {
+	case "qwen3-tts-flash", "qwen-audio-3.1-tts-plus", "qwen-audio-3.0-tts-plus", "qwen-audio-3.0-tts-flash",
+		"cosyvoice-v3-plus", "cosyvoice-v3-flash", "cosyvoice-v2":
+		return true
+	}
+	return false
+}
+
+func isDashScope8KASR(id string) bool {
+	switch id {
+	case "paraformer-realtime-8k-v2", "fun-asr-flash-8k-realtime", "fun-asr-flash-8k-realtime-2026-01-28":
+		return true
+	}
+	return false
+}
 
 // Only advertise protocols and billing meters implemented by this gateway.
 func IsNativeRealtimeASRModel(model string) bool {
 	id := strings.ToLower(strings.TrimSpace(model))
 	if strings.Contains(id, "-8k") {
-		return false // The gateway accepts PCM16 at 16 kHz only.
+		return isDashScope8KASR(id)
 	}
 	return strings.HasPrefix(id, "paraformer-realtime-") || id == "paraformer-realtime" ||
 		strings.HasPrefix(id, "fun-asr") && strings.Contains(id, "realtime") ||
@@ -41,7 +77,16 @@ func AliyunSpeechCharacters(text string) int {
 }
 
 func implementedSpeechTasks(upstream string) []string {
+	if isSynchronousDashScopeASR(upstream) {
+		return []string{SpeechTaskTranscription}
+	}
+	if IsDashScopeURLSpeechModel(upstream) {
+		return []string{SpeechTaskSynthesisURL}
+	}
 	if IsNativeRealtimeASRModel(upstream) {
+		if isDashScope8KASR(strings.ToLower(strings.TrimSpace(upstream))) {
+			return []string{SpeechTaskTranscriptionStreaming8K}
+		}
 		return []string{SpeechTaskTranscriptionStreaming}
 	}
 	if IsQwenRealtimeTTSModel(upstream) {
